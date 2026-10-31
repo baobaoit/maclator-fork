@@ -145,11 +145,16 @@ fn scrub_shim(n: u64, args: &mut [u64; 8]) -> Option<(Vec<CString>, Vec<u64>)> {
 
 pub fn exec_like(n: u64, args: &[u64; 8]) -> SysResult {
     let (pidx, aidx) = if n == SYS_EXECVE { (0, 1) } else { (1, 3) };
-    let path = unsafe { cstr(args[pidx]) };
+    let original_path = unsafe { cstr(args[pidx]) };
+    let path = crate::paths::redirect(&original_path).unwrap_or(original_path);
     if path.is_empty() {
         return hostsys::unix(n, args);
     }
     let mut args = *args;
+    let physical_path = CString::new(path.as_str()).ok();
+    if let Some(ref c) = physical_path {
+        args[pidx] = c.as_ptr() as u64;
+    }
     let _env = scrub_shim(n, &mut args);
     let args = &args;
     // A script runs as its interpreter would: `interp [arg] script argv[1..]`.

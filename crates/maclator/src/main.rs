@@ -15,6 +15,7 @@ mod logtee;
 mod macho;
 mod paths;
 mod signals;
+mod slices;
 mod spawn;
 mod suspend;
 mod symbols;
@@ -38,6 +39,7 @@ fn usage() -> ! {
     eprintln!("  --cache-dir DIR AOT cache directory (default ~/Library/Caches/Maclator/aot, or $MACLATOR_CACHE)");
     eprintln!("  --dyld PATH     arm64 dyld to use (default /usr/lib/dyld)");
     eprintln!("  --sysroot DIR   directory with the arm64 dyld shared cache files");
+    eprintln!("  --overlay-root DIR  local Xcode component payloads (experimental)");
     eprintln!("  --trace         trace system calls");
     eprintln!("  --gpu           route the guest's Metal API to the host GPU");
     eprintln!("  --arm64-children  run universal child programs and #! scripts as arm64 too");
@@ -115,6 +117,16 @@ fn main() {
                 }
                 paths::set_cache_dir(&args.remove(0));
             }
+            "--overlay-root" => {
+                args.remove(0);
+                if args.is_empty() {
+                    usage();
+                }
+                if let Err(e) = paths::set_overlay_root(&args.remove(0)) {
+                    eprintln!("maclator: overlay: {e}");
+                    std::process::exit(1);
+                }
+            }
             "--aot" => {
                 args.remove(0);
                 if args.is_empty() {
@@ -167,6 +179,10 @@ fn main() {
         if let Some(d) = paths::cache_dir() {
             fwd.push("--sysroot".into());
             fwd.push(d);
+        }
+        if let Some(root) = paths::overlay_root() {
+            fwd.push("--overlay-root".into());
+            fwd.push(root.to_string_lossy().into_owned());
         }
         if !jit::JIT_ENABLED.load(Ordering::Relaxed) {
             fwd.push("--interp".into());
@@ -286,6 +302,9 @@ fn avoid_host_nano_zone() {
 }
 
 fn resolve_path(p: &str) -> String {
+    if let Some(physical) = paths::redirect(p) {
+        return physical;
+    }
     if p.contains('/') {
         return std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
     }
