@@ -6,3 +6,5 @@
 gpu/out/
 .claude/
 .DS_Store
+.agents/
+openspec/
