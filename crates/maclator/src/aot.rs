@@ -30,7 +30,7 @@ use std::sync::Mutex;
 
 const MAGIC: &[u8; 8] = b"MCLAOT05";
 /// Bump when the translator's output changes.
-const TRANSLATOR_VERSION: u32 = 16;
+const TRANSLATOR_VERSION: u32 = 17;
 
 #[derive(Clone)]
 struct Image {
@@ -94,7 +94,12 @@ fn fnv(parts: &[&[u8]]) -> String {
 }
 
 fn flags_word() -> u32 {
+    // Bits 3-7 belong to upstream options this fork doesn't have.
     crate::jit::commpage_checks() as u32
+        | ((crate::jit::emit::native_fma() as u32) << 1)
+        | ((crate::jit::emit::direct_operands() as u32) << 2)
+        | ((crate::jit::emit::csel_chain() as u32) << 8)
+        | ((crate::jit::emit::packed_flags() as u32) << 11)
 }
 
 /// Register the main executable (mapped at a fixed address).

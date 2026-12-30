@@ -719,7 +719,9 @@ fn sysctl_override(name: &str) -> Option<i64> {
         "hw.optional.armv8_1_atomics" | "hw.optional.arm.FEAT_LSE" => 1,
         // ARMv8 Crypto: implemented (interpreted); see commpage K_HAS_ARMV8_CRYPTO.
         "hw.optional.arm.FEAT_AES" | "hw.optional.arm.FEAT_PMULL" | "hw.optional.arm.FEAT_SHA1" | "hw.optional.arm.FEAT_SHA256" => 1,
-        "hw.optional.arm.FEAT_LSE2" | "hw.optional.arm.FEAT_LRCPC" | "hw.optional.arm.FEAT_LRCPC2" => 1,
+        // Translated code splits 128-bit loads and stores in two, so they are not single-copy atomic.
+        "hw.optional.arm.FEAT_LSE2" => 0,
+        "hw.optional.arm.FEAT_LRCPC" | "hw.optional.arm.FEAT_LRCPC2" => 1,
         "hw.optional.arm.FEAT_PAuth" | "hw.optional.arm.FEAT_JSCVT" | "hw.optional.arm.FEAT_FlagM"
         | "hw.optional.arm.FEAT_FlagM2" | "hw.optional.arm.FEAT_DotProd" | "hw.optional.arm.FEAT_FRINTTS"
         | "hw.optional.arm.FEAT_SB" | "hw.optional.arm.FEAT_DPB" | "hw.optional.arm.FEAT_DPB2" => 1,

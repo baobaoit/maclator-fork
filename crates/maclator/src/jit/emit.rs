@@ -15,6 +15,15 @@ use maclator_core::cpu::off;
 use maclator_core::interp::simd::vfp_expand_imm;
 use std::collections::HashMap;
 
+// Packed stores must preserve the existing four normalized flag bytes and
+// must never write the adjacent padding or PC. Cpu is pinned and mapped.
+const _: () = {
+    assert!(off::ZF == off::NF + 1);
+    assert!(off::CF == off::NF + 2);
+    assert!(off::VF == off::NF + 3);
+    assert!(off::NF % 2 == 0 && off::CF % 2 == 0);
+};
+
 pub const HELPER_INTERP: usize = 0;
 pub const HELPER_COMMPAGE: usize = 1;
 
@@ -83,6 +92,30 @@ pub struct Unit {
 }
 
 pub const NCREGS: usize = 5;
+/// FMA needs both the instruction and OS support for saving AVX state. Include
+/// this code-generation choice in the AOT cache flags, and allow an A/B opt-out.
+pub fn native_fma() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MACLATOR_JIT_FMA").as_deref() != Ok("0")
+        && std::is_x86_feature_detected!("avx") && std::is_x86_feature_detected!("fma"))
+}
+pub fn direct_operands() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MACLATOR_JIT_OPERANDS").as_deref() != Ok("0"))
+}
+/// Consecutive native conditional selects preserve the producer's host flags.
+/// Keep this code-generation choice in AOT flags and allow same-binary A/B.
+pub fn csel_chain() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MACLATOR_JIT_CSEL_CHAIN").as_deref() != Ok("0"))
+}
+/// Full NZCV write-through in two word stores. SETcc/MOV preserve live
+/// branch flags.
+/// Set MACLATOR_JIT_PACKED_FLAGS=0 to compare the byte-store implementation.
+pub fn packed_flags() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MACLATOR_JIT_PACKED_FLAGS").as_deref() != Ok("0"))
+}
 pub static DEAD_FLAG_SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const LOOKAHEAD: usize = 10;
 
@@ -224,6 +257,11 @@ fn r32_of(r: R64) -> R32 {
         x if x == r9 => r9d,
         x if x == r10 => r10d,
         x if x == r11 => r11d,
+        x if x == rbx => ebx,
+        x if x == rbp => ebp,
+        x if x == r12 => r12d,
+        x if x == r13 => r13d,
+        x if x == r14 => r14d,
         _ => panic!("no 32-bit alias"),
     }
 }
@@ -390,6 +428,18 @@ impl<'a> E<'a> {
             self.ldw(r, n, use_sp)
         }
     }
+    /// Read a non-destructive RHS directly from the cache. Call only after
+    /// loading the writable LHS: that load may allocate and evict an old slot.
+    fn rhs(&mut self, n: u32, sf: bool) -> R64 {
+        if n != 31 && direct_operands() {
+            if let Some(s) = self.rc_find(n) {
+                self.rc_touch(s);
+                return CREGS[s];
+            }
+        }
+        self.ld(rcx, n, false, sf);
+        rcx
+    }
     /// Store `r` to Xn (31 = discard, unless `sp`).
     fn stx(&mut self, n: u32, r: R64, use_sp: bool) {
         if n == 31 && !use_sp {
@@ -422,8 +472,20 @@ impl<'a> E<'a> {
     }
 
     /// Store NZCV from the x86 flags of a preceding add/sub/logic op.
+    /// With packed_flags(), ADD/SUB clobber RCX/RDX and logic clobbers RDX.
+    /// Callers must have finished using these scratch operands; RAX and
+    /// fixed CREG results stay intact. All SETcc/MOV preserve host flags.
     fn flags_add(&mut self) {
         if self.u.dead_flags {
+            return;
+        }
+        if packed_flags() {
+            a!(self, sets(dl));
+            a!(self, sete(dh));
+            a!(self, setb(cl));
+            a!(self, seto(ch));
+            a!(self, mov(word_ptr(r15 + off::NF), dx));
+            a!(self, mov(word_ptr(r15 + off::CF), cx));
             return;
         }
         a!(self, sets(byte_ptr(r15 + off::NF)));
@@ -435,6 +497,15 @@ impl<'a> E<'a> {
         if self.u.dead_flags {
             return;
         }
+        if packed_flags() {
+            a!(self, sets(dl));
+            a!(self, sete(dh));
+            a!(self, setae(cl));
+            a!(self, seto(ch));
+            a!(self, mov(word_ptr(r15 + off::NF), dx));
+            a!(self, mov(word_ptr(r15 + off::CF), cx));
+            return;
+        }
         a!(self, sets(byte_ptr(r15 + off::NF)));
         a!(self, sete(byte_ptr(r15 + off::ZF)));
         a!(self, setae(byte_ptr(r15 + off::CF)));
@@ -442,6 +513,13 @@ impl<'a> E<'a> {
     }
     fn flags_logic(&mut self) {
         if self.u.dead_flags {
+            return;
+        }
+        if packed_flags() {
+            a!(self, sets(dl));
+            a!(self, sete(dh));
+            a!(self, mov(word_ptr(r15 + off::NF), dx));
+            a!(self, mov(word_ptr(r15 + off::CF), 0u32));
             return;
         }
         a!(self, sets(byte_ptr(r15 + off::NF)));
@@ -501,6 +579,26 @@ impl<'a> E<'a> {
             Cc::Ge => cm!(cmovge),
             Cc::G => cm!(cmovg),
             Cc::Le => cm!(cmovle),
+        }
+    }
+
+    /// AL = 0/1 from live host flags; SETcc does not change those flags.
+    fn setcc_to_al(&mut self, cc: Cc) {
+        match cc {
+            Cc::E => a!(self, sete(al)),
+            Cc::Ne => a!(self, setne(al)),
+            Cc::B => a!(self, setb(al)),
+            Cc::Ae => a!(self, setae(al)),
+            Cc::S => a!(self, sets(al)),
+            Cc::Ns => a!(self, setns(al)),
+            Cc::O => a!(self, seto(al)),
+            Cc::No => a!(self, setno(al)),
+            Cc::A => a!(self, seta(al)),
+            Cc::Be => a!(self, setbe(al)),
+            Cc::L => a!(self, setl(al)),
+            Cc::Ge => a!(self, setge(al)),
+            Cc::G => a!(self, setg(al)),
+            Cc::Le => a!(self, setle(al)),
         }
     }
 
@@ -1156,23 +1254,30 @@ impl<'a> E<'a> {
                 self.stx(rd, rax, false);
                 return true;
             }
-            self.ld(rcx, rm, false, sf);
-            self.shift(rcx, ty, amt, sf);
-            if nflag {
-                if sf { a!(self, not(rcx)) } else { a!(self, not(ecx)) }
-            }
-            self.ld(rax, rn, false, sf);
+            let rhs = if amt == 0 && !nflag {
+                self.ld(rax, rn, false, sf);
+                self.rhs(rm, sf)
+            } else {
+                self.ld(rcx, rm, false, sf);
+                self.shift(rcx, ty, amt, sf);
+                if nflag {
+                    if sf { a!(self, not(rcx)) } else { a!(self, not(ecx)) }
+                }
+                self.ld(rax, rn, false, sf);
+                rcx
+            };
             if sf {
                 match opc {
-                    0 | 3 => a!(self, and(rax, rcx)),
-                    1 => a!(self, or(rax, rcx)),
-                    _ => a!(self, xor(rax, rcx)),
+                    0 | 3 => a!(self, and(rax, rhs)),
+                    1 => a!(self, or(rax, rhs)),
+                    _ => a!(self, xor(rax, rhs)),
                 }
             } else {
+                let rhs = r32_of(rhs);
                 match opc {
-                    0 | 3 => a!(self, and(eax, ecx)),
-                    1 => a!(self, or(eax, ecx)),
-                    _ => a!(self, xor(eax, ecx)),
+                    0 | 3 => a!(self, and(eax, rhs)),
+                    1 => a!(self, or(eax, rhs)),
+                    _ => a!(self, xor(eax, rhs)),
                 }
             }
             if opc == 3 {
@@ -1191,10 +1296,16 @@ impl<'a> E<'a> {
             if ty == 3 || (!sf && amt >= 32) {
                 return false;
             }
-            self.ld(rcx, rm, false, sf);
-            self.shift(rcx, ty, amt, sf);
-            self.ld(rax, rn, false, sf);
-            self.addsub(op, sf, s);
+            let rhs = if amt == 0 {
+                self.ld(rax, rn, false, sf);
+                self.rhs(rm, sf)
+            } else {
+                self.ld(rcx, rm, false, sf);
+                self.shift(rcx, ty, amt, sf);
+                self.ld(rax, rn, false, sf);
+                rcx
+            };
+            self.addsub_rhs(op, sf, s, rhs);
             self.stx(rd, rax, false);
             return true;
         }
@@ -1280,18 +1391,28 @@ impl<'a> E<'a> {
             if let Some(k) = self.fuse_in {
                 if let Some(cc_false) = x86_cc(k, cond ^ 1) {
                     // Select on the live x86 flags: nothing below may modify them (no xor/inc/neg).
-                    self.ld_nf(rcx, rn, sf);
-                    self.ld_nf(rdx, rm, sf);
-                    match (op, o2) {
-                        (0, 0) => {}
-                        (0, _) => if sf { a!(self, lea(rdx, qword_ptr(rdx + 1))) } else { a!(self, lea(edx, dword_ptr(rdx + 1))) },
-                        (_, 0) => if sf { a!(self, not(rdx)) } else { a!(self, not(edx)) },
-                        _ => {
-                            if sf { a!(self, not(rdx)); a!(self, lea(rdx, qword_ptr(rdx + 1))) } else { a!(self, not(edx)); a!(self, lea(edx, dword_ptr(rdx + 1))) }
+                    if csel_chain() && op == 0 && o2 == 1 && rn == 31 && rm == 31 {
+                        // CSET alias: 0 when cond holds, 1 otherwise. Do not use
+                        // XOR to clear the register: the next select may reuse flags.
+                        self.setcc_to_al(cc_false);
+                        a!(self, movzx(ecx, al));
+                    } else {
+                        self.ld_nf(rcx, rn, sf);
+                        self.ld_nf(rdx, rm, sf);
+                        match (op, o2) {
+                            (0, 0) => {}
+                            (0, _) => if sf { a!(self, lea(rdx, qword_ptr(rdx + 1))) } else { a!(self, lea(edx, dword_ptr(rdx + 1))) },
+                            (_, 0) => if sf { a!(self, not(rdx)) } else { a!(self, not(edx)) },
+                            _ => {
+                                if sf { a!(self, not(rdx)); a!(self, lea(rdx, qword_ptr(rdx + 1))) } else { a!(self, not(edx)); a!(self, lea(edx, dword_ptr(rdx + 1))) }
+                            }
                         }
+                        self.cmov(cc_false, rcx, rdx, sf);
                     }
-                    self.cmov(cc_false, rcx, rdx, sf);
                     self.stx(rd, rcx, false);
+                    // Loads, NOT, LEA, CMOV/SETcc, MOVZX and cache write-through
+                    // preserve flags. Only this confirmed native path can extend fusion.
+                    if csel_chain() { self.u.fuse = Some(k); }
                     return true;
                 }
             }
@@ -1326,16 +1447,18 @@ impl<'a> E<'a> {
             match (op31, o0) {
                 (0, _) => {
                     self.ld(rax, rn, false, sf);
-                    self.ld(rcx, rm, false, sf);
-                    if sf { a!(self, imul_2(rax, rcx)) } else { a!(self, imul_2(eax, ecx)) }
+                    let rhs = self.rhs(rm, sf);
+                    if sf { a!(self, imul_2(rax, rhs)) } else { a!(self, imul_2(eax, r32_of(rhs))) }
                     if ra != 31 {
-                        self.ld(rcx, ra, false, sf);
                         if o0 == 0 {
-                            if sf { a!(self, add(rax, rcx)) } else { a!(self, add(eax, ecx)) }
+                            let addend = self.rhs(ra, sf);
+                            if sf { a!(self, add(rax, addend)) } else { a!(self, add(eax, r32_of(addend))) }
                         } else if sf {
+                            self.ld(rcx, ra, false, sf);
                             a!(self, sub(rcx, rax));
                             a!(self, mov(rax, rcx));
                         } else {
+                            self.ld(rcx, ra, false, sf);
                             a!(self, sub(ecx, eax));
                             a!(self, mov(eax, ecx));
                         }
@@ -1382,12 +1505,15 @@ impl<'a> E<'a> {
 
     /// rax = rax op rcx with optional flags.
     fn addsub(&mut self, op: u32, sf: bool, s: bool) {
+        self.addsub_rhs(op, sf, s, rcx);
+    }
+    fn addsub_rhs(&mut self, op: u32, sf: bool, s: bool, rhs: R64) {
         if sf {
-            if op == 0 { a!(self, add(rax, rcx)) } else { a!(self, sub(rax, rcx)) }
+            if op == 0 { a!(self, add(rax, rhs)) } else { a!(self, sub(rax, rhs)) }
         } else if op == 0 {
-            a!(self, add(eax, ecx))
+            a!(self, add(eax, r32_of(rhs)))
         } else {
-            a!(self, sub(eax, ecx))
+            a!(self, sub(eax, r32_of(rhs)))
         }
         if s {
             if op == 0 { self.flags_add(); self.u.fuse = Some(FuseKind::Add) } else { self.flags_sub(); self.u.fuse = Some(FuseKind::Sub) }
@@ -1617,14 +1743,20 @@ impl<'a> E<'a> {
             let rt = bits(insn, 4, 0);
             let nz = bit(insn, 24) != 0;
             if rt == 31 {
-                a!(self, xor(eax, eax));
+                self.goto(if nz { next } else { target });
+                return true;
+            } else if let Some(s) = self.rc_find(rt) {
+                if sf {
+                    a!(self, test(CREGS[s], CREGS[s]));
+                } else {
+                    a!(self, test(CREGS32[s], CREGS32[s]));
+                }
             } else if sf {
                 a!(self, cmp(qword_ptr(r15 + xoff(rt)), 0));
             } else {
                 a!(self, cmp(dword_ptr(r15 + xoff(rt)), 0));
             }
-            if nz { a!(self, setne(al)) } else { a!(self, sete(al)) }
-            self.cond_branch(target, next);
+            self.cond_branch_cc(if nz { Cc::E } else { Cc::Ne }, target, next);
             return true;
         }
         if insn & 0x7E00_0000 == 0x3600_0000 {
@@ -1632,10 +1764,13 @@ impl<'a> E<'a> {
             let target = pc.wrapping_add((sext(bits(insn, 18, 5) as u64, 14) << 2) as u64);
             let rt = bits(insn, 4, 0);
             let nz = bit(insn, 24) != 0;
+            if rt == 31 {
+                self.goto(if nz { next } else { target });
+                return true;
+            }
             self.ldx(rax, rt, false);
             a!(self, bt(rax, b));
-            if nz { a!(self, setc(al)) } else { a!(self, setnc(al)) }
-            self.cond_branch(target, next);
+            self.cond_branch_cc(if nz { Cc::Ae } else { Cc::B }, target, next);
             return true;
         }
         if insn & 0xFE00_0000 == 0xD600_0000 {
@@ -1721,9 +1856,15 @@ impl<'a> E<'a> {
 
     /// al holds the condition; emit taken/not-taken successors.
     fn cond_branch(&mut self, taken: u64, not_taken: u64) {
-        let mut l_nt = self.new_label();
         a!(self, test(al, al));
-        a!(self, jz(l_nt));
+        self.cond_branch_cc(Cc::E, taken, not_taken);
+    }
+
+    /// Branch directly on the existing host flags. Avoid materialising a condition in AL and
+    /// testing it again for CBZ/TBZ, and keep the guest NZCV state unchanged.
+    fn cond_branch_cc(&mut self, cc_not_taken: Cc, taken: u64, not_taken: u64) {
+        let mut l_nt = self.new_label();
+        self.jcc(cc_not_taken, l_nt);
         self.goto(taken);
         self.u.a.set_label(&mut l_nt).unwrap();
         self.goto(not_taken);
@@ -2648,6 +2789,61 @@ impl<'a> E<'a> {
 
         // ---- scalar floating point ----
         let ftype = bits(insn, 23, 22);
+        // FMADD/FMSUB/FNMADD/FNMSUB. A hardware result can only differ from
+        // the reference's NaN selection when it is NaN itself. Check the result
+        // before any guest write; all NaNs and non-default FP modes go through
+        // the reference. Finite results retain hardware single rounding.
+        if insn & 0xFF00_0000 == 0x1F00_0000 && ftype <= 1 && native_fma() {
+            let saved_rc = self.u.rc;
+            let saved_frozen = self.u.rc_frozen;
+            let double = ftype == 1;
+            let ra = bits(insn, 14, 10);
+            let mode = (bit(insn, 21), bit(insn, 15));
+            let mut slow = self.new_label();
+            let mut done = self.new_label();
+            a!(self, cmp(qword_ptr(r15 + off::FPCR as i32), 0));
+            a!(self, jne(slow));
+            if double {
+                a!(self, movq(xmm0, qword_ptr(r15 + voff(rn))));
+                a!(self, movq(xmm1, qword_ptr(r15 + voff(rm))));
+                a!(self, movq(xmm2, qword_ptr(r15 + voff(ra))));
+                match mode {
+                    (0, 0) => a!(self, vfmadd213sd(xmm0, xmm1, xmm2)),
+                    (0, _) => a!(self, vfnmadd213sd(xmm0, xmm1, xmm2)),
+                    (_, 0) => a!(self, vfnmsub213sd(xmm0, xmm1, xmm2)),
+                    _ => a!(self, vfmsub213sd(xmm0, xmm1, xmm2)),
+                }
+            } else {
+                a!(self, movd(xmm0, dword_ptr(r15 + voff(rn))));
+                a!(self, movd(xmm1, dword_ptr(r15 + voff(rm))));
+                a!(self, movd(xmm2, dword_ptr(r15 + voff(ra))));
+                match mode {
+                    (0, 0) => a!(self, vfmadd213ss(xmm0, xmm1, xmm2)),
+                    (0, _) => a!(self, vfnmadd213ss(xmm0, xmm1, xmm2)),
+                    (_, 0) => a!(self, vfnmsub213ss(xmm0, xmm1, xmm2)),
+                    _ => a!(self, vfmsub213ss(xmm0, xmm1, xmm2)),
+                }
+            }
+            a!(self, vzeroupper());
+            if double { a!(self, ucomisd(xmm0, xmm0)) } else { a!(self, ucomiss(xmm0, xmm0)) }
+            a!(self, jp(slow));
+            // ARM scalar writes clear all higher lanes. The AVX scalar FMA
+            // preserves source high lanes, so clear them explicitly.
+            if double { a!(self, movq(xmm0, xmm0)) }
+            else { a!(self, movd(eax, xmm0)); a!(self, movd(xmm0, eax)); }
+            a!(self, movdqu(xmmword_ptr(r15 + voff(rd)), xmm0));
+            a!(self, jmp(done));
+            self.u.a.set_label(&mut slow).unwrap();
+            self.fallback(insn);
+            self.u.a.set_label(&mut done).unwrap();
+            a!(self, nop());
+            // Both paths only change vector state; helper_interp is a normal
+            // ABI call and preserves the callee-saved cache registers. The
+            // local branch therefore does not invalidate/freeze GPR caching.
+            self.u.rc = saved_rc;
+            self.u.rc_frozen = saved_frozen;
+            return true;
+        }
         // FMOV to/from general registers
         if insn & 0x7F3E_FC00 == 0x1E26_0000 {
             let sf = bit(insn, 31) != 0;
