@@ -60,7 +60,7 @@ workflow names its macOS versions instead of using `macos-latest`.
 ## From a phone or a cloud session
 
 1. Ask for the change. The session edits the code and runs `tests/linux/check.sh` (and `compare.py` if the change is
-   about speed) on its own machine.
+   about speed) on its own machine; [AGENTS.md](../AGENTS.md) tells it to.
 2. It pushes to a `claude/**` branch, which starts both workflows.
 3. The results are in the Actions tab, one line per kind of test. The session can read them too, and fix what failed.
 
