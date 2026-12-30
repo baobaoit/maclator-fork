@@ -1,5 +1,4 @@
-# Tests on an Apple Silicon runner. Maclator itself is an x86-64 program, so it runs under Rosetta 2 here; the
-# arm64 system libraries its guests need are the runner's own. See docs/CI.md for what this does and doesn't show.
+# The checks in tests/mac/check.sh on Apple Silicon runners, one step for each. See docs/CI.md.
 name: Mac
 
 on:
@@ -11,20 +10,9 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
 concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: never
-  TARGET: x86_64-apple-darwin
-  MACLATOR: target/x86_64-apple-darwin/release/maclator
-  SYSROOT: /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld
-  GUESTS: /tmp/guests
 
 jobs:
   rosetta:
@@ -39,122 +27,41 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-
-      - name: Rosetta
-        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
-
       - name: The machine
-        run: |
-          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
-          echo "--- what an x86-64 program sees under Rosetta"
-          arch -x86_64 sysctl machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features hw.optional.avx1_0 hw.optional.avx2_0 hw.optional.fma || true
-          echo "--- arm64 system libraries"
-          lipo -archs /usr/lib/dyld
-          ls -lh "$SYSROOT" | head -40
-          test -f "$SYSROOT/dyld_shared_cache_arm64e"
-
+        run: tests/mac/check.sh machine
       - name: Build maclator (x86-64)
         id: build
-        run: |
-          rustup target add "$TARGET"
-          cargo build --locked --release --target "$TARGET" -p maclator
-          file "$MACLATOR"; "$MACLATOR" --version
-
+        run: tests/mac/check.sh build
       - name: Unit tests
         if: ${{ !cancelled() }}
-        run: cargo test --locked --release --target "$TARGET" -p maclator -p maclator-core
-
+        run: tests/mac/check.sh units
       - name: Interpreter against this machine's CPU
         if: ${{ !cancelled() }}
-        run: cargo run --locked --release -p difftest -- all 20000
-
+        run: tests/mac/check.sh interpreter
       - name: JIT self-tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          failed=0
-          while read -r class count; do
-            out=$("$MACLATOR" --selftest-jit "$class" "$count" 2>&1 < /dev/null) && [[ $out != *"mismatch="[1-9]* ]] || failed=1
-            tail -n 3 <<< "$out"
-          done <<< "dpimm 40000
-          dpreg 40000
-          ldst 40000
-          branch 20000
-          0E000000:0E000000 30000
-          fuse 30000
-          fuse2 40000
-          blocks 20000
-          fma 30000
-          branchcache 20000
-          operandcache 20000
-          cselchain 10000
-          loopcache 10000
-          wake 300"
-          exit $failed
-
-      - name: Build the test guests (arm64)
-        id: guests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          mkdir -p "$GUESTS"
-          for name in hello timer forktest thread_create bad_name_pointers spawn_options; do
-            clang -arch arm64 -O2 -w "tests/guest/$name.c" -o "$GUESTS/$name"
-          done
-          clang -arch arm64 -O2 -pthread tests/guest/signals_async.c tests/guest/signals_registers.S -o "$GUESTS/signals"
-          clang -arch arm64 -O2 -w bench/bench.c -o "$GUESTS/bench"
-          codesign -f -s - "$GUESTS"/*
-
+        run: tests/mac/check.sh selftests
       - name: Hello from arm64
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: |
-          time "$MACLATOR" --no-aot "$GUESTS/hello" one two | tee /tmp/hello.txt
-          grep -q "hello from arm64! argc=3" /tmp/hello.txt
-
-      - name: Guests behave as they do natively
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: |
-          failed=0
-          for name in timer forktest thread_create bad_name_pointers; do
-            native=0; "$GUESTS/$name" > /tmp/native.txt 2>&1 || native=$?
-            guest=0; perl -e 'alarm 120; exec @ARGV' "$MACLATOR" --no-aot "$GUESTS/$name" > /tmp/guest.txt 2>&1 || guest=$?
-            echo "$name: exit native=$native maclator=$guest"
-            if [ $native != $guest ]; then failed=1; echo "--- native"; tail -20 /tmp/native.txt; echo "--- maclator"; tail -40 /tmp/guest.txt; fi
-          done
-          exit $failed
-
-      - name: Guest signals, JIT
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: python3 tests/check_guest_signals.py --runtime "$MACLATOR" --guest "$GUESTS/signals" --sysroot "$SYSROOT" --output /tmp/signals-jit --deadline 60
-
-      - name: Guest signals, interpreter
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: python3 tests/check_guest_signals.py --runtime "$MACLATOR" --guest "$GUESTS/signals" --sysroot "$SYSROOT" --output /tmp/signals-interp --deadline 60 --interp
-
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh hello
+      - name: Guests end as they do natively
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh guests
+      - name: Guest signals, JIT and interpreter
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh signals
       - name: Child processes
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: |
-          failed=0
-          python3 tests/check_spawn_formats.py --runtime "$MACLATOR" --sysroot "$SYSROOT" --output /tmp/spawn-formats || failed=1
-          python3 tests/check_spawn_options.py "$MACLATOR" --guest "$GUESTS/spawn_options" --sysroot "$SYSROOT" || failed=1
-          exit $failed
-
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh children
       - name: Launch plan
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: python3 tests/check_launch_plan.py "$MACLATOR"
-
+        run: tests/mac/check.sh plan
       - name: Translation cache
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: |
-          for run in first second third; do echo "--- $run"; ( time "$MACLATOR" --cache-dir /tmp/aot "$GUESTS/hello" ) 2>&1 | grep "hello\|real"; sleep 5; done
-          ls -lh /tmp/aot | head
-
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh cache
       - name: Benchmark (completes; the times mean nothing here)
-        if: ${{ !cancelled() && steps.guests.outcome == 'success' }}
-        run: "\"$MACLATOR\" --no-aot \"$GUESTS/bench\""
-
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh bench
       - name: GPU bridge and launcher build
         if: ${{ !cancelled() }}
-        run: |
-          failed=0
-          OUT=/tmp/gpu gpu/build.sh || failed=1
-          (cd app && swift build --arch x86_64) || failed=1
-          exit $failed
+        run: tests/mac/check.sh gpu

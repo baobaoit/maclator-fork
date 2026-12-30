@@ -6,10 +6,11 @@ program on an Apple Silicon Mac through Rosetta 2.
 | Where | Command | Time | What it covers |
 |---|---|---|---|
 | x86-64 Linux: a PC, a cloud session, GitHub Actions | `tests/linux/check.sh` | 1–2 min | the macOS code type-checks; unit tests; JIT self-tests, also with each optimisation off; arm64 programs print what they print natively, also while signals arrive |
-| Apple Silicon Mac, in GitHub Actions | [`mac.yml`](../.github/workflows/mac.yml) | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
+| Apple Silicon Mac: GitHub Actions, CircleCI or your own | `tests/mac/check.sh` | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
 | Intel Mac | by hand | – | speed, Metal, real apps |
 
-Both workflows run on every push to `main` and `claude/**` branches and on pull requests.
+Both run in GitHub Actions on every push to `main` and `claude/**` branches and on pull requests.
+[CircleCI](#circleci-when-github-has-no-mac-free) runs the Mac checks only when asked.
 
 ## On Linux
 
@@ -53,9 +54,27 @@ What differs from an Intel Mac:
 - **Escapes go unnoticed:** the Mac can run arm64 programs itself, so a child process that should have gone through
   Maclator but didn't still works.
 
-Two limits come from outside. GitHub cancels a job that gets no machine within 15 minutes, which happens with these
-runners: run it again from the Actions tab. And Apple keeps Rosetta for general use only through macOS 27, so the
+```bash
+tests/mac/check.sh                      # everything
+tests/mac/check.sh build hello signals  # some of it; the names are at the top of the script
+```
+
+Two limits come from outside. GitHub cancels a job that gets no machine within 15 minutes, which has been common since
+November 2026: run it again from the Actions tab, or use CircleCI. And Apple keeps Rosetta for general use only through macOS 27, so the
 workflow names its macOS versions instead of using `macos-latest`.
+
+### CircleCI, when GitHub has no Mac free
+
+[`.circleci/config.yml`](../.circleci/config.yml) runs the same script. CircleCI's free plan has 30,000 credits a month
+for Macs, and this machine costs 200 a minute: 150 minutes in all. So a push runs nothing there, and a run stops after
+30 minutes.
+
+To set it up once, sign in to [circleci.com](https://circleci.com) with GitHub, choose "Set Up Project" for the
+repository, and let it use the config file of a branch that has it.
+
+To run the checks, choose the project and the branch in CircleCI, then "Trigger Pipeline", and add the parameter `mac`
+(boolean) with the value `true`. CircleCI's API can start it too (`POST /api/v2/project/.../pipeline/run`, with a personal API
+token); the project's address and definition ID for that are in its settings.
 
 ## From a phone or a cloud session
 

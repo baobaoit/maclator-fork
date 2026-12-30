@@ -19,7 +19,10 @@ These checks don't run any macOS code. Loading programs, system calls, threads a
 tested by the Mac workflow, and speed, Metal and full apps only by hand on an Intel Mac. Say in your summary what
 hasn't run on a Mac.
 
-A push to `main` or a `claude/**` branch starts both workflows and cancels an earlier one of that branch that hasn't
+The Mac workflow runs `tests/mac/check.sh`. CircleCI can run it too, but its free minutes are few: start it there only
+when the user asks.
+
+A push to `main` or a `claude/**` branch starts both GitHub workflows and cancels an earlier one of that branch that hasn't
 finished. The Mac jobs can wait a long time for a machine, so look at them before you push again.
 
 ## Where things are
@@ -31,7 +34,7 @@ finished. The Mac jobs can wait a long time for a machine, so look at them befor
 | `crates/maclator/src` | loader, system calls, signals, threads, translation cache (`aot.rs`), GPU |
 | `crates/difftest` | the interpreter against a real arm64 CPU; needs an Apple Silicon Mac |
 | `gpu`, `app` | the Metal bridge and the launcher app, both need a Mac to build |
-| `tests/linux` | the checks above |
+| `tests/linux`, `tests/mac` | the checks above |
 | `docs` | start with [ARCHITECTURE](docs/ARCHITECTURE.md); [DEBUGGING](docs/DEBUGGING.md) has the flags, [DEVELOPMENT](docs/DEVELOPMENT.md) the known bugs by symptom |
 
 ## Rules for changes
