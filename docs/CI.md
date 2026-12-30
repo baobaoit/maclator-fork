@@ -70,10 +70,13 @@ for Macs, and this machine costs 200 a minute: 150 minutes in all. So a push run
 30 minutes.
 
 To set it up once, sign in to [circleci.com](https://circleci.com) with GitHub, choose "Set Up Project" for the
-repository, and let it use the config file of a branch that has it.
+repository, and let it use the config file of a branch that has it. As the trigger, choose the one for the label `run-ci`
+on a pull request. CircleCI offers to write a starter config: decline, because it would replace the Mac job with a Linux
+one.
 
-To run the checks, choose the project and the branch in CircleCI, then "Trigger Pipeline", and add the parameter `mac`
-(boolean) with the value `true`. CircleCI's API can start it too (`POST /api/v2/project/.../pipeline/run`, with a personal API
+To run the checks, add the label `run-ci` to a pull request. Later pushes to it don't start another run: remove the label
+and add it again. Without a pull request, choose the project and the branch in CircleCI, then "Trigger Pipeline", and add
+the parameter `mac` (boolean) with the value `true`. CircleCI's API can start it too (`POST /api/v2/project/.../pipeline/run`, with a personal API
 token); the project's address and definition ID for that are in its settings.
 
 ## From a phone or a cloud session

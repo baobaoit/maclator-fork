@@ -19,8 +19,8 @@ These checks don't run any macOS code. Loading programs, system calls, threads a
 tested by the Mac workflow, and speed, Metal and full apps only by hand on an Intel Mac. Say in your summary what
 hasn't run on a Mac.
 
-The Mac workflow runs `tests/mac/check.sh`. CircleCI can run it too, but its free minutes are few: start it there only
-when the user asks.
+The Mac workflow runs `tests/mac/check.sh`. CircleCI can run it too, when a pull request gets the label `run-ci`. Its
+free minutes are few: add that label only when the user asks.
 
 A push to `main` or a `claude/**` branch starts both GitHub workflows and cancels an earlier one of that branch that hasn't
 finished. The Mac jobs can wait a long time for a machine, so look at them before you push again.

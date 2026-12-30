@@ -1,5 +1,6 @@
 # The Mac checks on CircleCI, for when GitHub has no Apple Silicon machine free. They only run when asked, to save the
-# free minutes: "Trigger Pipeline" in CircleCI, with the parameter `mac` set to true. See docs/CI.md.
+# free minutes: add the label `run-ci` to a pull request, or use "Trigger Pipeline" in CircleCI with the parameter `mac`
+# set to true. See docs/CI.md.
 version: 2.1
 
 parameters:
@@ -29,6 +30,7 @@ jobs:
 
 workflows:
   mac:
-    when: << pipeline.parameters.mac >>
+    # The project's trigger in CircleCI only reacts to the label `run-ci`, so the name isn't checked again here.
+    when: pipeline.parameters.mac or (pipeline.event.name == "pull_request" and pipeline.event.action == "labeled")
     jobs:
       - rosetta
