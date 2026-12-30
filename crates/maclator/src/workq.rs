@@ -218,10 +218,12 @@ fn spawn_worker_thread(w: Worker, job: Job, rx: Receiver<Job>) {
     let (start, tsd_off, mts_off, _) = crate::threads::wq_registration();
     let (stack_low, pthread) = (w.stack_low, w.pthread);
     let tx = w.tx.clone().unwrap();
+    let mask = crate::signals::mask_to_inherit();
     crate::threads::LIVE_THREADS.fetch_add(1, Ordering::SeqCst);
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
+            crate::signals::set_mask(mask);
             let port = unsafe { libc::mach_thread_self() } as u64;
             if tsd_off != 0 && mts_off != 0 {
                 unsafe { *((pthread + tsd_off + mts_off) as *mut u64) = port };
@@ -255,7 +257,12 @@ fn spawn_worker_thread(w: Worker, job: Job, rx: Receiver<Job>) {
                 }
                 // The workloop (if any) was released by the return path.
                 IDLE.lock().unwrap().push(Worker { stack_low, pthread, tx: Some(tx.clone()) });
-                match rx.recv() {
+                // An idle worker has no guest code to interrupt.
+                let next = {
+                    let _blocked = crate::signals::block_in_this_thread();
+                    rx.recv()
+                };
+                match next {
                     Ok(j) => job = j,
                     Err(_) => break,
                 }
@@ -387,6 +394,7 @@ fn anon_kq() -> i32 {
 
 /// Deliver each event fired on the workq kqueue to a worker thread.
 fn anon_monitor() {
+    let _blocked = crate::signals::block_in_this_thread();
     let kq = ANON_KQ.load(Ordering::SeqCst);
     loop {
         let Some(w) = take_worker() else {
@@ -515,6 +523,7 @@ fn wl_mon_kq() -> i32 {
 /// Watch every workloop's host kqueue; when one has pending events and no
 /// servicer, bind a worker to it.
 fn wl_monitor() {
+    let _blocked = crate::signals::block_in_this_thread();
     let mon = WL_MON_KQ.load(Ordering::SeqCst);
     let mut buf = [0u8; 72 * 8];
     loop {

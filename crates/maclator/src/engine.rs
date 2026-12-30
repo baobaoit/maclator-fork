@@ -32,6 +32,14 @@ thread_local! {
     static CURRENT_CPU: Cell<usize> = const { Cell::new(0) };
 }
 
+/// From a signal handler: have this thread's guest code return to the dispatcher.
+pub fn request_dispatch() {
+    let p = CURRENT_CPU.with(|c| c.get());
+    if p != 0 {
+        unsafe { crate::jit::request_dispatch(p as *mut Cpu) };
+    }
+}
+
 /// SIGUSR2: print this thread's guest registers without taking any locks
 /// (usable in forked children where other threads' locks may be stuck).
 extern "C" fn dump_current(_: i32) {

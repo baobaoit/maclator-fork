@@ -390,7 +390,7 @@ fn bsd_inner(cpu: &mut Cpu, n: u64, mut args: [u64; 8]) {
                 set_err(cpu, e as u64);
             }
         }
-        111 => { // sigsuspend: its argument is a mask value, not a pointer.
+        111 | 410 => { // sigsuspend(_nocancel): its argument is a mask value, not a pointer.
             let r = hostsys::unix(n, &args);
             if r.carry && r.rax == libc::EINTR as u64 {
                 crate::signals::interrupted_suspend(args[0] as u32);

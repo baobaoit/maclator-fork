@@ -502,6 +502,9 @@ pub fn run_selftest(class: &str, count: usize) {
     if class == "cselchain" {
         return super::csel_selftest::run(count);
     }
+    if class == "wake" {
+        return super::wake_selftest::run(count);
+    }
     if class == "loopcache" {
         return super::loop_selftest::run(count);
     }

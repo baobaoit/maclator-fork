@@ -18,7 +18,8 @@ const SIGINFO_SIZE: usize = 104;
 const UCONTEXT_SIZE: usize = 56;
 const MCONTEXT_SIZE: usize = 816;
 const FRAME_SIZE: usize = SIGINFO_SIZE + UCONTEXT_SIZE + MCONTEXT_SIZE;
-const MAX_NESTING: usize = 32;
+/// Frames of handlers left by siglongjmp are never returned through, so old ones have to go.
+const MAX_FRAMES: usize = 1024;
 
 struct InfoSlot { state: AtomicU32, words: [AtomicU64; SIGINFO_SIZE / 8] }
 impl InfoSlot {
@@ -103,9 +104,40 @@ fn hardware_signal(sig: i32) -> bool {
 extern "C" fn receive(sig: i32, info: *mut libc::siginfo_t, _context: *mut libc::c_void) {
     if !(1..32).contains(&sig) { return; }
     LOCAL.with(|p| unsafe {
-        if p.guest.load(Ordering::Relaxed) { p.publish(sig, info); }
+        if p.guest.load(Ordering::Relaxed) { p.publish(sig, info); crate::engine::request_dispatch(); }
         else { PROCESS_PENDING.publish(sig, info); }
     });
+}
+/// While it lives, this thread takes no asynchronous signals, so that the kernel picks a thread that
+/// runs guest code. Hardware faults and thread suspension stay enabled.
+pub struct Blocked(libc::sigset_t);
+thread_local! {
+    static BLOCKED: std::cell::Cell<Option<libc::sigset_t>> = const { std::cell::Cell::new(None) };
+}
+#[must_use]
+pub fn block_in_this_thread() -> Blocked {
+    let mask = (1..32).filter(|&s| !hardware_signal(s) && s != crate::suspend::SIG_SUSPEND).fold(0u32, |m, s| m | sigbit(s));
+    let mut old: libc::sigset_t = 0;
+    unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, &mut old) };
+    BLOCKED.with(|b| b.set(Some(old)));
+    Blocked(old)
+}
+impl Drop for Blocked {
+    fn drop(&mut self) {
+        BLOCKED.with(|b| b.set(None));
+        set_mask(self.0);
+    }
+}
+/// The mask for a guest thread that this thread starts: its own, without what `Blocked` added.
+pub fn mask_to_inherit() -> libc::sigset_t {
+    BLOCKED.with(|b| b.get()).unwrap_or_else(|| {
+        let mut mask: libc::sigset_t = 0;
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &mut mask) };
+        mask
+    })
+}
+pub fn set_mask(mask: libc::sigset_t) {
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut()) };
 }
 fn install_host(sig: i32, action: GuestAction) -> Result<(), i32> {
     // Maclator's own (thread suspension, suspend.rs): never mirror the guest's disposition.
@@ -197,7 +229,7 @@ pub fn poll(cpu: &mut Cpu) -> Result<(), i32> {
     if action.tramp == 0 || action.tramp & 3 != 0 { return Err(libc::EINVAL); }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        if s.frames.len() >= MAX_NESTING { return Err(libc::EOVERFLOW); }
+        if s.frames.len() >= MAX_FRAMES { s.frames.remove(0); }
         let use_alt = s.enabled && !s.onstack && action.flags & libc::SA_ONSTACK as u32 != 0;
         let top = if use_alt { s.stack.checked_add(s.size).ok_or(libc::EFAULT)? } else { cpu.sp() };
         let sp = top.checked_sub((FRAME_SIZE + 128) as u64).ok_or(libc::EFAULT)? & !15;
@@ -214,7 +246,7 @@ pub fn poll(cpu: &mut Cpu) -> Result<(), i32> {
         for i in 0..32 { wr64(mc, 288 + i * 16, cpu.v[i][0]); wr64(mc, 296 + i * 16, cpu.v[i][1]); }
         wr32(mc, 800, cpu.fpsr as u32); wr32(mc, 804, cpu.fpcr as u32);
         if !crate::guestmem::write(sp, &b) { return Err(libc::EFAULT); }
-        let mask = action.mask | if action.flags & libc::SA_NODEFER as u32 == 0 { sigbit(sig) } else { 0 };
+        let mask = (action.mask | if action.flags & libc::SA_NODEFER as u32 == 0 { sigbit(sig) } else { 0 }) & !sigbit(crate::suspend::SIG_SUSPEND);
         let err = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()) };
         if err != 0 { return Err(err); }
         let token = unsafe { (libc::arc4random() as u64) << 32 | libc::arc4random() as u64 };
@@ -225,9 +257,9 @@ pub fn poll(cpu: &mut Cpu) -> Result<(), i32> {
         Ok(())
     })
 }
-/// Restart only the known interruptible read/write/receive/wait family.
+/// Restart only the known interruptible read/write/receive/wait family (and their _nocancel forms).
 pub fn should_restart(syscall: u64) -> bool {
-    if !matches!(syscall, 3 | 4 | 7 | 27 | 29 | 30 | 120 | 121 | 396 | 397) { return false; }
+    if !matches!(syscall, 3 | 4 | 7 | 27 | 29 | 30 | 120 | 121 | 396 | 397 | 400 | 401 | 403 | 404 | 411 | 412) { return false; }
     let bits = LOCAL.with(|p| p.bits.load(Ordering::Acquire)) | PROCESS_PENDING.bits.load(Ordering::Acquire);
     if bits == 0 { return false; }
     let actions = ACTIONS.lock().unwrap();
@@ -242,8 +274,8 @@ pub fn sigreturn(cpu: &mut Cpu, uctx: u64, infostyle: i32, token: u64) -> Result
     if !matches!(infostyle, UC_TRAD | UC_FLAVOR) { return Err(libc::EINVAL); }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let Some(frame) = s.frames.last() else { return Err(libc::EINVAL); };
-        if frame.ucontext != uctx || frame.token != token { return Err(libc::EINVAL); }
+        // Usually the last one; frames above it belong to handlers left by siglongjmp.
+        let Some(frame) = s.frames.iter().rposition(|f| f.ucontext == uctx && f.token == token) else { return Err(libc::EINVAL); };
         let mut uc = [0u8; UCONTEXT_SIZE];
         if !crate::guestmem::read(uctx, &mut uc) { return Err(libc::EFAULT); }
         if rd64(&uc, 40) != MCONTEXT_SIZE as u64 { return Err(libc::EINVAL); }
@@ -255,7 +287,7 @@ pub fn sigreturn(cpu: &mut Cpu, uctx: u64, infostyle: i32, token: u64) -> Result
         cpu.pc = pc; cpu.set_nzcv(rd32(&mc, 280) >> 28);
         for i in 0..32 { cpu.v[i] = [rd64(&mc, 288 + i * 16), rd64(&mc, 296 + i * 16)]; }
         cpu.fpsr = rd32(&mc, 800) as u64; cpu.fpcr = rd32(&mc, 804) as u64; cpu.excl_size = 0;
-        s.onstack = rd32(&uc, 0) & 1 != 0; s.frames.pop();
+        s.onstack = rd32(&uc, 0) & 1 != 0; s.frames.truncate(frame);
         let mask = rd32(&uc, 4);
         let err = unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut()) };
         if err != 0 { return Err(err); }

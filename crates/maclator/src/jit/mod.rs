@@ -5,6 +5,7 @@ pub mod emit;
 pub mod selftest;
 pub mod csel_selftest;
 pub mod loop_selftest;
+pub mod wake_selftest;
 
 use emit::{StubKind, Unit, EXIT_CONTINUE, EXIT_PENDING, EXIT_SVC, HELPER_COMMPAGE, HELPER_INTERP};
 use iced_x86::BlockEncoderOptions;
@@ -577,17 +578,33 @@ pub fn flush_profile(mode: crate::aot::SaveMode) {
 
 // ---------------- dispatcher ----------------
 
-fn setup_cpu(cpu: &mut Cpu) {
+/// Prepare `cpu` for translated code. Returns this thread's indirect-branch table.
+fn setup_cpu(cpu: &mut Cpu) -> u64 {
     cpu.jit_exit = maclator_jit_exit as usize as u64;
     cpu.helpers[HELPER_INTERP] = helper_interp as usize as u64;
     cpu.helpers[HELPER_COMMPAGE] = helper_commpage as usize as u64;
+    MISS[0][0].store(1, Ordering::Relaxed);
     IBTC.with(|t| {
         let mut t = t.borrow_mut();
         if t.is_none() {
             *t = Some(vec![[1, 0]; IBTC_SIZE].into_boxed_slice());
         }
         cpu.ibtc = t.as_mut().unwrap().as_mut_ptr() as u64;
-    });
+        // Not `cpu.ibtc` read back: a signal may have replaced it already.
+        t.as_mut().unwrap().as_mut_ptr() as u64
+    })
+}
+
+/// An indirect-branch table in which every lookup misses: keys are guest addresses, and only entry 0,
+/// which `setup_cpu` gives an impossible key, could match the zeroed one.
+static MISS: [[AtomicU64; 2]; IBTC_SIZE] = [const { [const { AtomicU64::new(0) }; 2] }; IBTC_SIZE];
+
+/// Make the thread running `cpu` come back to the dispatcher soon, so it sees a pending signal.
+/// Translated code reads the table pointer again at every return, indirect branch and direct exit of
+/// ahead-of-time code: with `MISS` there, the next one leaves. This costs translated code nothing, but
+/// a loop that does none of these runs to its end first. Safe in a signal handler on that thread.
+pub unsafe fn request_dispatch(cpu: *mut Cpu) {
+    AtomicU64::from_ptr(std::ptr::addr_of_mut!((*cpu).ibtc)).store(MISS.as_ptr() as u64, Ordering::Relaxed);
 }
 
 fn ibtc_insert(pc: u64, host: u64) {
@@ -729,10 +746,13 @@ pub fn run(cpu: &mut Cpu) {
         return;
     }
     crate::aot::ensure_loaded();
-    setup_cpu(cpu);
+    let ibtc = setup_cpu(cpu);
     let (mut last_pc, mut repeats) = (u64::MAX, 0u64);
     loop {
         crate::suspend::checkpoint();
+        // Undo `request_dispatch` before looking for signals: one that arrives later asks again.
+        unsafe { AtomicU64::from_ptr(std::ptr::addr_of_mut!(cpu.ibtc)).store(ibtc, Ordering::Relaxed) };
+        std::sync::atomic::compiler_fence(Ordering::SeqCst);
         if let Err(code) = crate::signals::poll(cpu) {
             unsafe { libc::_exit(code); }
         }

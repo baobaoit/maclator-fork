@@ -277,12 +277,15 @@ fn start_timer() {
     }
     // 30 s unless MACLATOR_AOT_SAVE_SECS says otherwise (for tests).
     let every = std::time::Duration::from_secs(std::env::var("MACLATOR_AOT_SAVE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(30).max(1));
-    let _ = std::thread::Builder::new().name("maclator-aot-save".into()).spawn(move || loop {
-        std::thread::sleep(every);
-        if unsafe { libc::getpid() } as u32 != pid {
-            return;
+    let _ = std::thread::Builder::new().name("maclator-aot-save".into()).spawn(move || {
+        let _blocked = crate::signals::block_in_this_thread();
+        loop {
+            std::thread::sleep(every);
+            if unsafe { libc::getpid() } as u32 != pid {
+                return;
+            }
+            save_profile(SaveMode::Snapshot);
         }
-        save_profile(SaveMode::Snapshot);
     });
 }
 

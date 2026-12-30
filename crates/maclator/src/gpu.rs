@@ -175,20 +175,23 @@ impl BridgeThread {
             .stack_size(8 << 20)
             .spawn({
                 let caller = caller.clone();
-                move || loop {
-                    wait_for(|| matches!(sh2.state.load(Ordering::Acquire), 1 | 3), &sh2.bridge_parked, spin_budgets().1);
-                    if sh2.state.load(Ordering::Acquire) == 3 {
-                        return;
-                    }
-                    let mut outlen = 0u64;
-                    let p = unsafe {
-                        f(sh2.op.load(Ordering::Relaxed), sh2.input.load(Ordering::Relaxed) as *const u8, sh2.len.load(Ordering::Relaxed), &mut outlen)
-                    };
-                    sh2.out_p.store(p as u64, Ordering::Relaxed);
-                    sh2.out_n.store(outlen, Ordering::Relaxed);
-                    sh2.state.store(2, Ordering::SeqCst);
-                    if sh2.caller_parked.load(Ordering::SeqCst) {
-                        caller.unpark();
+                move || {
+                    let _blocked = crate::signals::block_in_this_thread();
+                    loop {
+                        wait_for(|| matches!(sh2.state.load(Ordering::Acquire), 1 | 3), &sh2.bridge_parked, spin_budgets().1);
+                        if sh2.state.load(Ordering::Acquire) == 3 {
+                            return;
+                        }
+                        let mut outlen = 0u64;
+                        let p = unsafe {
+                            f(sh2.op.load(Ordering::Relaxed), sh2.input.load(Ordering::Relaxed) as *const u8, sh2.len.load(Ordering::Relaxed), &mut outlen)
+                        };
+                        sh2.out_p.store(p as u64, Ordering::Relaxed);
+                        sh2.out_n.store(outlen, Ordering::Relaxed);
+                        sh2.state.store(2, Ordering::SeqCst);
+                        if sh2.caller_parked.load(Ordering::SeqCst) {
+                            caller.unpark();
+                        }
                     }
                 }
             })
