@@ -1,0 +1,67 @@
+# Testing without an Intel Mac
+
+Maclator is made for Intel Macs, but most of it can be tested without one: the translator on Linux, and the whole
+program on an Apple Silicon Mac through Rosetta 2.
+
+| Where | Command | Time | What it covers |
+|---|---|---|---|
+| x86-64 Linux: a PC, a cloud session, GitHub Actions | `tests/linux/check.sh` | 1–2 min | the macOS code type-checks; unit tests; JIT self-tests, also with each optimisation off; arm64 programs print what they print natively, also while signals arrive |
+| Apple Silicon Mac, in GitHub Actions | [`mac.yml`](../.github/workflows/mac.yml) | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
+| Intel Mac | by hand | – | speed, Metal, real apps |
+
+Both workflows run on every push to `main` and `claude/**` branches and on pull requests.
+
+## On Linux
+
+```bash
+tests/linux/check.sh                    # everything
+tests/linux/check.sh selftests          # one part: types units selftests programs scripts
+tests/linux/compare.py main .           # is this tree's translated code faster than main's?
+tests/linux/compare.py . .,MACLATOR_JIT_LOOP_CACHE=0     # what one optimisation brings
+```
+
+`check.sh` needs Rust and a C compiler, and installs the arm64 C compiler with `apt-get` if it is missing.
+
+`tests/linux` builds `crates/maclator/src/jit` unchanged. `src/stubs.rs` replaces the macOS modules that the JIT calls,
+and `src/guest.rs` loads static arm64 Linux programs and answers their system calls. If a change to the JIT refers to
+something new outside `jit/`, the build fails until `stubs.rs` has it. `units/` compiles `signals.rs`, `bundle.rs` and
+`slices.rs` against a small imitation of macOS's `libc` and runs their tests; tests of other modules that don't depend
+on macOS can go there too.
+
+The programs are twelve small kernels, zlib, SQLite and Lua. The last three are compiled from the C sources inside
+their Rust crates, so nothing third-party is in this repository.
+
+**Speed:** single runs on a shared machine differ by 10% and more, so don't time programs one after the other.
+`compare.py` runs all versions at once on one core and compares them within each round. Look at the "same again" column
+first: it is the reference against itself, and differences of that size mean nothing. A difference under 5% in one
+kernel can also come from where its code happens to be placed in memory.
+
+**Not covered:** loading Mach-O files, dyld, system calls, the translation cache (`aot.rs`), threads, the GPU.
+
+## On Apple Silicon
+
+`maclator` is an x86-64 program, so Rosetta translates it, including the code that its JIT generates. The arm64 shared
+cache that guests need is the Mac's own, in `/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld`, so
+`scripts/fetch-sysroot.sh` and `ipsw` are not needed.
+
+What differs from an Intel Mac:
+- **Speed** says nothing here.
+- **Address space:** Rosetta keeps the addresses of the arm64 commpage for itself, so Maclator redirects accesses to
+  them (`commpage.rs`). On an Intel Mac it normally maps them in place.
+- **Host features:** if Rosetta doesn't report FMA, the native FMA code is not used. `--selftest-jit fma` prints
+  `native_fma=`; the Linux run always covers it.
+- **Escapes go unnoticed:** the Mac can run arm64 programs itself, so a child process that should have gone through
+  Maclator but didn't still works.
+
+Two limits come from outside. GitHub cancels a job that gets no machine within 15 minutes, which happens with these
+runners: run it again from the Actions tab. And Apple keeps Rosetta for general use only through macOS 27, so the
+workflow names its macOS versions instead of using `macos-latest`.
+
+## From a phone or a cloud session
+
+1. Ask for the change. The session edits the code and runs `tests/linux/check.sh` (and `compare.py` if the change is
+   about speed) on its own machine.
+2. It pushes to a `claude/**` branch, which starts both workflows.
+3. The results are in the Actions tab, one line per kind of test. The session can read them too, and fix what failed.
+
+Before a release, someone still has to start a few real apps on an Intel Mac.

@@ -28,9 +28,14 @@ env:
 
 jobs:
   rosetta:
-    name: Apple Silicon + Rosetta 2
-    # Not macos-latest: Apple drops Rosetta for general use after macOS 27.
-    runs-on: macos-26
+    name: ${{ matrix.os }} (Apple Silicon + Rosetta 2)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not macos-latest: Apple drops Rosetta for general use after macOS 27. Two versions also because GitHub is
+        # often short of these machines, and a job that gets none within 15 minutes is cancelled.
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7

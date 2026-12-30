@@ -1,0 +1,23 @@
+# Maclator's JIT and dispatcher on Linux. Not part of the main workspace: see docs/CI.md.
+[package]
+name = "maclator-linux"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+# `run --signals`. Off when an older tree without `jit::request_dispatch` is measured (compare.py).
+default = ["signals"]
+signals = []
+
+[dependencies]
+maclator-core = { path = "../../crates/core" }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "code_asm", "encoder", "block_encoder"] }
+libc = "0.2"
+
+[profile.release]
+debug = 1
+panic = "abort"
+
+[workspace]
+exclude = ["programs", "units"]

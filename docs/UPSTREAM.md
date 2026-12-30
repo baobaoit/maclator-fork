@@ -28,10 +28,11 @@ Lua and zlib):
 | Chained CSEL/CSET on live host flags | `MACLATOR_JIT_CSEL_CHAIN=0` | 0.0% | sorting 7% |
 | CBZ/TBZ branch directly | none | 2% (measured alone) | SQLite, Lua |
 
-Against this fork before the merge: SQLite −3.7%, Lua −4.6%, zlib −1.2% run time. Of twelve small kernels, matrix
-multiply takes 82% less time and the other eleven 4% less on average. Three got slower: a bytecode loop (+3.7%), list
-walking (+2.3%) and small calls (+1.2%). The bytecode loop moves by up to 12% when only the position of its code
-changes, with either build, so its figure says little.
+Against this fork before the merge (`tests/linux/compare.py 47d8c29 .`): SQLite −2.9%, Lua −4.8%, zlib −1.5% run time.
+Of twelve small kernels, matrix multiply takes 79% less time and the other eleven 6% less on average; none is
+measurably slower. With the kernels compiled by clang instead of GCC, three were: a bytecode loop (+3.7%), list walking
+(+2.3%) and small calls (+1.2%). The bytecode loop moves by up to 12% when only the position of its code changes, with
+either build, so its figure says little.
 
 ## Postponed
 
@@ -64,7 +65,7 @@ its own Ctrl-C handler and is stuck in such a loop has to be ended with `kill -9
 ## How it was measured, and what was not
 
 - Speed was measured on a Linux x86-64 machine, not on a Mac: the real JIT and dispatcher ran arm64 Linux builds of
-  the programs, with the macOS parts replaced by stubs. All variants shared one core at the same time and were
+  the programs, with the macOS parts replaced by stubs ([CI.md](CI.md) describes the set-up). All variants shared one core at the same time and were
   compared within each round. The same build against itself gave ±0.2%.
 - `--selftest-jit` had no mismatch in any class, also with each switch off. The programs' output was the same as natively.
 - **Not run on a Mac yet:** the macOS build itself (it was only type-checked), real signals, Metal, app bundles, and

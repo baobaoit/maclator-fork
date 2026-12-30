@@ -1,0 +1,37 @@
+# Everything that can be checked without a Mac. The same as running tests/linux/check.sh; see docs/CI.md.
+name: Linux
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Type check, unit tests, JIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Type check for macOS
+        run: tests/linux/check.sh types
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: tests/linux/check.sh units
+      - name: JIT self-tests
+        if: ${{ !cancelled() }}
+        run: tests/linux/check.sh selftests
+      - name: arm64 programs
+        if: ${{ !cancelled() }}
+        run: tests/linux/check.sh programs
+      - name: Script syntax
+        if: ${{ !cancelled() }}
+        run: tests/linux/check.sh scripts

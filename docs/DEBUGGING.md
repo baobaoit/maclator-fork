@@ -18,7 +18,8 @@ file + `clang -c` + `objdump -d --x86-asm-syntax=intel`). `ipsw dyld a2s/disass`
 shared-cache addresses to symbols (unslid vaddr = `0x180000000 + (pc - 0x600000000)`).
 `sample <pid> 8 -file f` for host-side profiles.
 
-**Differential JIT self-test** (the important safety net):
+**Differential JIT self-test** (the important safety net; without a Mac, `tests/linux/check.sh selftests`,
+see [CI.md](CI.md)):
 ```bash
 MACLATOR_SELFTEST_MEM=1 MACLATOR_SELFTEST_SIMDMEM=1 \
   maclator --selftest-jit MASK:VALUE 8000      # hex mask/value of the encoding class

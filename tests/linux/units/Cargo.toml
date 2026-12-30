@@ -1,0 +1,12 @@
+# Unit tests of `crates/maclator` modules that would otherwise only build for macOS. Run with `cargo test`.
+[package]
+name = "maclator-units"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dev-dependencies]
+maclator-core = { path = "../../../crates/core" }
+libc = { package = "darwin-libc", path = "libc" }
+
+[workspace]
