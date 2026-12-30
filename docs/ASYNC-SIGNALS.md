@@ -1,5 +1,9 @@
 # 异步信号、子进程与 Xcode 兼容性
 
+> **In this fork:** this page is upstream's. The execution budget, AOT version 23 and the `signal-budget` self-test
+> it describes are not here, as the budget slows translated code down. See
+> [UPSTREAM.md](UPSTREAM.md#signals-without-the-budget) for what replaces them and its limit.
+
 本分支按 PR #5 的维护者反馈拆分，基于 `bd80650`。它只包含信号、Mach-O/子进程架构路由、线程/工作队列和 Xcode 组件路径修复。
 
 宿主信号回调只发布原子状态；ARM handler 在 dispatcher 边界执行。实现包含 ARM siginfo/ucontext、全部寄存器、信号屏蔽、sigaltstack、嵌套、SA_RESETHAND、sigsuspend 和 SA_RESTART。同步硬件 fault 保持宿主行为，没有实现精确的宿主 PC 到客体状态恢复。
@@ -13,7 +17,7 @@ Mach-O slice 读取涵盖 thin、FAT32/FAT64 和两种字节序，并检查文�
 ```sh
 cargo test --locked --release --workspace -j 2
 cargo build --locked --release -p maclator -j 2
-target/release/maclator --selftest-jit signal-budget
+target/release/maclator --selftest-jit wake 300
 clang -arch arm64 -O2 -pthread tests/guest/signals_async.c \
   tests/guest/signals_registers.S -o /tmp/maclator-signals-arm64
 codesign -f -s - /tmp/maclator-signals-arm64

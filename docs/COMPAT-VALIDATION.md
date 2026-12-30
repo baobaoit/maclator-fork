@@ -1,5 +1,8 @@
 # 信号与进程/Xcode独立分支验证
 
+> **In this fork:** these are upstream's results for its own build, which has an execution budget. They have not been
+> repeated here. See [UPSTREAM.md](UPSTREAM.md).
+
 2026-10-22，在 x86_64 macOS 主机上重新构建并执行。分支基线为 `bd80650fc494bc8bcdb7a291b9e97d5c0a38cb03`，保留上游近期合并的自测和 Ventura 修复。
 
 10 项 Rust 单元测试通过；JIT 和解释器各 12 个真实 ARM 信号用例通过；6 种架构路由、16 次线程创建/调度/join、子进程 --no-aot 传递及 overlay 路径回归通过；64 个信号预算边界的完整状态检查点零 mismatch。独立分支的 ldst 自测通过。

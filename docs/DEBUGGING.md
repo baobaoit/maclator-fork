@@ -8,6 +8,7 @@ guest regs + disasm to `/tmp/maclator-fault-<pid>.log`), `MACLATOR_STATS=1`,
 `MACLATOR_FALLBACK_HIST=1` (histogram of instructions falling back to the interpreter, written
 to `/tmp/maclator-hist-<pid>.txt`, digit-normalised so exact forms show),
 `MACLATOR_JIT_THRESHOLD`, `MACLATOR_JIT_DISABLE=dpimm,branch,ldst,dpreg,simd,…`,
+`MACLATOR_JIT_{FMA,CSEL_CHAIN,PACKED_FLAGS,OPERANDS,LOOP_CACHE}=0` (turn off one optimisation; caches are kept apart),
 `MACLATOR_SPIN_DEBUG=1` (reports a dispatcher spinning on one pc), `MACLATOR_AOT_SYNC`,
 `MACLATOR_NO_AOT_BUILD`, `MACLATOR_CACHE`, `MACLATOR_SYSROOT`.
 Signals: `kill -USR1 <pid>` all guest threads (pc/regs/backtrace), `kill -USR2 <pid>` lock-free
@@ -27,6 +28,12 @@ maclator --selftest-jit fuse2  200000   # [setter, b.cond, A, B, svc] with A/B o
                                         #   exercises dead-flag-store elimination (prints dead_flag_skips)
 maclator --selftest-jit blocks 300000   # random straight-line blocks over a small register set (reuse!) incl.
                                         #   loads/stores/pre/post-index writeback: exercises the register cache
+maclator --selftest-jit fma    100000   # scalar FMADD family: edge values, then random ones, in several FP modes
+maclator --selftest-jit branchcache  40000   # CBZ/TBZ with the register in and out of the cache
+maclator --selftest-jit operandcache 20000   # cached registers as direct operands
+maclator --selftest-jit cselchain    20000   # chains of CSEL/CSET, with or without a b.cond after them
+maclator --selftest-jit loopcache    20000   # whole loops with their registers held in host registers
+maclator --selftest-jit wake           300   # translated code comes back to the dispatcher when a signal asks
 ```
 `ldst` centres pc in a 4MB window so the `ldr <v>, literal` pool (±1MB) stays mapped: expect `mismatch=0`.
 (Before, the 4K test page left the literal pool outside it: garbage reads showed up as ~13 mismatches on some
