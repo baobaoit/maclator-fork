@@ -4,6 +4,7 @@
 pub mod emit;
 pub mod selftest;
 pub mod csel_selftest;
+pub mod loop_selftest;
 
 use emit::{StubKind, Unit, EXIT_CONTINUE, EXIT_PENDING, EXIT_SVC, HELPER_COMMPAGE, HELPER_INTERP};
 use iced_x86::BlockEncoderOptions;

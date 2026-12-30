@@ -89,6 +89,15 @@ pub struct Unit {
     /// The flag-setting instruction being translated feeds a fused branch/select and its NZCV bytes
     /// are dead afterwards: skip the four flag stores.
     pub dead_flags: bool,
+    /// Fixed, write-through register mappings for a self-loop. External entry
+    /// loads them once; only this block's own backedge skips those loads.
+    pub rc_fixed: bool,
+    pub vc: [u8; 8],
+    pub loop_body: Option<(u64, CodeLabel)>,
+    pub allow_loop_cache: bool,
+    /// Actual guest register accesses emitted by the preflight translator.
+    /// Operand encodings may contain immediates or XZR; count the real uses.
+    pub gpr_uses: [u32; 32],
 }
 
 pub const NCREGS: usize = 5;
@@ -116,6 +125,12 @@ pub fn packed_flags() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("MACLATOR_JIT_PACKED_FLAGS").as_deref() != Ok("0"))
 }
+pub fn loop_cache() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MACLATOR_JIT_LOOP_CACHE").as_deref() != Ok("0"))
+}
+pub static LOOP_CACHE_BLOCKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static VECTOR_LOOP_CACHE_BLOCKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static DEAD_FLAG_SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const LOOKAHEAD: usize = 10;
 
@@ -187,6 +202,11 @@ impl Unit {
             rc_frozen: false,
             look: Vec::new(),
             dead_flags: false,
+            rc_fixed: false,
+            vc: [0xff; 8],
+            loop_body: None,
+            allow_loop_cache: true,
+            gpr_uses: [0; 32],
         }
     }
 
@@ -325,6 +345,7 @@ struct E<'a> {
 /// Callee-saved x86 registers the JIT keeps guest registers in (see `RegCache`).
 const CREGS: [R64; NCREGS] = [rbx, rbp, r12, r13, r14];
 const CREGS32: [R32; NCREGS] = [ebx, ebp, r12d, r13d, r14d];
+const VCREGS: [AsmRegisterXmm; 8] = [xmm8, xmm9, xmm10, xmm11, xmm12, xmm13, xmm14, xmm15];
 
 macro_rules! a {
     ($e:expr, $m:ident ( $($arg:expr),* )) => { $e.u.a.$m($($arg),*).unwrap() };
@@ -352,7 +373,33 @@ impl<'a> E<'a> {
         }
     }
     fn rc_clear(&mut self) {
+        if self.u.rc_fixed {
+            // Helpers may change guest registers, but the fixed mapping must
+            // remain identical on every path through the loop.
+            for s in 0..NCREGS {
+                let n = self.u.rc.reg[s];
+                if n != 0xff { a!(self, mov(CREGS[s], qword_ptr(r15 + xoff(n as u32)))); }
+            }
+            return;
+        }
         self.u.rc = RegCache::new();
+    }
+    fn vc_find(&self, n: u32) -> Option<AsmRegisterXmm> {
+        self.u.vc.iter().position(|&r| r as u32 == n).map(|s| VCREGS[s])
+    }
+    fn vc_reload(&mut self) {
+        // Every guest write also updates Cpu memory, so helpers can safely
+        // clobber caller-saved XMM registers. Reload after the call.
+        for s in 0..8 {
+            let n = self.u.vc[s];
+            if n != 0xff { a!(self, movdqu(VCREGS[s], xmmword_ptr(r15 + voff(n as u32)))); }
+        }
+    }
+    fn scalar_src(&mut self, n: u32, scratch: AsmRegisterXmm, double: bool) -> AsmRegisterXmm {
+        if let Some(r) = self.vc_find(n) { return r; }
+        if double { a!(self, movq(scratch, qword_ptr(r15 + voff(n)))) }
+        else { a!(self, movd(scratch, dword_ptr(r15 + voff(n)))) }
+        scratch
     }
     /// Does a later instruction of this block name guest register `n` in any register field?
     /// (Heuristic: false positives only cost performance.)
@@ -366,15 +413,16 @@ impl<'a> E<'a> {
     }
     /// Guest register `n` was just written from `r` (already stored to memory).
     fn rc_wrote(&mut self, n: u32, r: R64) {
+        self.u.gpr_uses[n as usize] += 1;
         let soon = self.used_soon(n);
         if let Some(s) = self.rc_find(n) {
-            if self.u.rc_frozen || !soon {
+            if !self.u.rc_fixed && (self.u.rc_frozen || !soon) {
                 self.u.rc.reg[s] = 0xff;
             } else {
                 a!(self, mov(CREGS[s], r));
                 self.rc_touch(s);
             }
-        } else if !self.u.rc_frozen && soon {
+        } else if !self.u.rc_fixed && !self.u.rc_frozen && soon {
             let s = self.rc_alloc(n);
             a!(self, mov(CREGS[s], r));
         }
@@ -390,10 +438,11 @@ impl<'a> E<'a> {
     }
     /// Load Xn without touching the x86 flags (n = 31 must be SP).
     fn ldx_nf(&mut self, r: R64, n: u32) {
+        self.u.gpr_uses[n as usize] += 1;
         if let Some(s) = self.rc_find(n) {
             self.rc_touch(s);
             a!(self, mov(r, CREGS[s]));
-        } else if !self.u.rc_frozen && self.used_soon(n) {
+        } else if !self.u.rc_fixed && !self.u.rc_frozen && self.used_soon(n) {
             let s = self.rc_alloc(n);
             a!(self, mov(CREGS[s], qword_ptr(r15 + xoff(n))));
             a!(self, mov(r, CREGS[s]));
@@ -410,10 +459,11 @@ impl<'a> E<'a> {
         }
     }
     fn ldw_nf(&mut self, r: R64, n: u32) {
+        self.u.gpr_uses[n as usize] += 1;
         if let Some(s) = self.rc_find(n) {
             self.rc_touch(s);
             a!(self, mov(r32_of(r), CREGS32[s]));
-        } else if !self.u.rc_frozen && self.used_soon(n) {
+        } else if !self.u.rc_fixed && !self.u.rc_frozen && self.used_soon(n) {
             let s = self.rc_alloc(n);
             a!(self, mov(CREGS[s], qword_ptr(r15 + xoff(n))));
             a!(self, mov(r32_of(r), CREGS32[s]));
@@ -433,6 +483,7 @@ impl<'a> E<'a> {
     fn rhs(&mut self, n: u32, sf: bool) -> R64 {
         if n != 31 && direct_operands() {
             if let Some(s) = self.rc_find(n) {
+                self.u.gpr_uses[n as usize] += 1;
                 self.rc_touch(s);
                 return CREGS[s];
             }
@@ -461,7 +512,10 @@ impl<'a> E<'a> {
         if n == 31 {
             return;
         }
-        self.rc_inval(n);
+        self.u.gpr_uses[n as usize] += 1;
+        if self.u.rc_fixed {
+            if let Some(s) = self.rc_find(n) { a!(self, mov(CREGS[s], v)); }
+        } else { self.rc_inval(n); }
         if v as i64 >= i32::MIN as i64 && v as i64 <= i32::MAX as i64 {
             a!(self, mov(qword_ptr(r15 + xoff(n)), v as i64 as i32));
         } else {
@@ -641,6 +695,7 @@ impl<'a> E<'a> {
         self.mov_imm(rdx, self.pc);
         a!(self, call(qword_ptr(r15 + off::helper(HELPER_INTERP))));
         self.rc_clear();   // the interpreter may have written any guest register
+        self.vc_reload();
         a!(self, test(eax, eax));
         let exit = self.u.exit_label;
         a!(self, jnz(exit));
@@ -659,6 +714,9 @@ impl<'a> E<'a> {
     /// Jump to a direct successor: inside the unit, or through a stub.
     fn goto(&mut self, target: u64) {
         if !self.u.no_internal_jumps {
+            if let Some((pc, body)) = self.u.loop_body {
+                if target == pc { a!(self, jmp(body)); return; }
+            }
             if let Some(l) = self.u.labels.get(&target).copied() {
                 a!(self, jmp(l));
                 return;
@@ -692,6 +750,7 @@ impl<'a> E<'a> {
         a!(self, push(r9));
         a!(self, mov(rdi, rax));
         a!(self, call(qword_ptr(r15 + off::helper(HELPER_COMMPAGE))));
+        self.vc_reload();
         a!(self, pop(r9));
         a!(self, pop(r8));
         self.u.a.set_label(&mut skip).unwrap();
@@ -809,12 +868,92 @@ pub fn is_terminator(insn: u32) -> bool {
         || (insn & 0xFFF8_F0E0 == 0xD508_7020)   // IC IVAU (runtime must see it)
 }
 
+fn block_words(u: &Unit, pc: u64, read: &dyn Fn(u64) -> Option<u32>) -> Vec<u32> {
+    let mut words = Vec::new();
+    for i in 0..MAX_BLOCK_INSNS {
+        let cur = pc + i as u64 * 4;
+        if i != 0 && u.labels.contains_key(&cur) { break; }
+        let Some(w) = read(cur) else { break };
+        words.push(w);
+        if is_terminator(w) { break; }
+    }
+    words
+}
+
+fn direct_target(pc: u64, w: u32) -> Option<u64> {
+    if w & 0xfc00_0000 == 0x1400_0000 {
+        Some(pc.wrapping_add((sext((w & 0x03ff_ffff) as u64, 26) << 2) as u64))
+    } else if w & 0xff00_0000 == 0x5400_0000 || w & 0x7e00_0000 == 0x3400_0000 {
+        Some(pc.wrapping_add((sext(((w >> 5) & 0x7ffff) as u64, 19) << 2) as u64))
+    } else if w & 0x7e00_0000 == 0x3600_0000 {
+        Some(pc.wrapping_add((sext(((w >> 5) & 0x3fff) as u64, 14) << 2) as u64))
+    } else { None }
+}
+
+/// Plan only an entire direct self-loop with native instructions (apart from
+/// scalar FMA's mode/NaN guards). Never carry a mapping across another entry.
+fn loop_plan(u: &Unit, pc: u64, words: &[u32], read: &dyn Fn(u64) -> Option<u32>)
+    -> Option<([u8; NCREGS], [u8; 8])>
+{
+    if !u.allow_loop_cache || !loop_cache() || u.no_internal_jumps || words.len() < 2 { return None; }
+    let last_pc = pc + (words.len() as u64 - 1) * 4;
+    if direct_target(last_pc, *words.last()?) != Some(pc) { return None; }
+    let mut probe = Unit::new(StubKind::Plain, u.commpage_checks);
+    probe.allow_loop_cache = false;
+    let l = probe.a.create_label();
+    probe.labels.insert(pc, l);
+    emit_block(&mut probe, pc, read);
+    let guards = words.iter().filter(|&&w| {
+        w & 0xff00_0000 == 0x1f00_0000 && bits(w,23,22) <= 1 && native_fma()
+    }).count() as u64;
+    if probe.insns_fallback != guards { return None; }
+
+    let g = probe.gpr_uses;
+    let mut v = [0u32; 32];
+    let mut vectors_ok = true;
+    for &w in words {
+        let (rd, rn, rm, ra) = (bits(w,4,0), bits(w,9,5), bits(w,20,16), bits(w,14,10));
+        match bits(w,28,25) {
+            4 | 6 | 12 | 14 => {
+                let is_vec = bit(w,26) != 0;
+                if is_vec {
+                    let ordinary = w & 0x3b00_0000 == 0x3900_0000
+                        || w & 0x3b20_0000 == 0x3800_0000
+                        || w & 0x3b20_0c00 == 0x3820_0800;
+                    let scalar = ordinary && bits(w,31,30) >= 2 && bits(w,23,22) <= 1;
+                    let literal = w & 0x3b00_0000 == 0x1800_0000 && bits(w,31,30) <= 1;
+                    if scalar || literal { v[rd as usize] += 1; } else { vectors_ok = false; }
+                }
+            }
+            7 | 15 => {
+                if w & 0xff00_0000 == 0x1f00_0000 && bits(w,23,22) <= 1 && native_fma() {
+                    for n in [rd,rn,rm,ra] { v[n as usize] += 1; }
+                } else { vectors_ok = false; }
+            }
+            _ => {}
+        }
+    }
+    fn top<const N: usize>(counts: &[u32; 32]) -> [u8; N] {
+        let mut order: Vec<usize> = (0..32).filter(|&i| counts[i] != 0).collect();
+        order.sort_by_key(|&i| (std::cmp::Reverse(counts[i]), i));
+        let mut result = [0xff; N];
+        for (slot, reg) in result.iter_mut().zip(order) { *slot = reg as u8; }
+        result
+    }
+    Some((top(&g), if vectors_ok { top(&v) } else { [0xff; 8] }))
+}
+
 /// Translate one basic block starting at `pc` into `u`. The caller must have
 /// created and registered the label for `pc` if it wants intra-unit jumps.
 /// Returns the guest address just past the block.
 pub fn emit_block(u: &mut Unit, pc: u64, read: &dyn Fn(u64) -> Option<u32>) -> u64 {
+    let words = block_words(u, pc, read);
+    let plan = loop_plan(u, pc, &words, read);
     u.fuse = None;
     u.rc = RegCache::new();
+    u.rc_fixed = false;
+    u.vc = [0xff; 8];
+    u.loop_body = None;
     u.rc_frozen = false;
     u.look.clear();
     {
@@ -832,6 +971,22 @@ pub fn emit_block(u: &mut Unit, pc: u64, read: &dyn Fn(u64) -> Option<u32>) -> u
     u.a.set_label(&mut label).unwrap();
     // set_label updates the label; keep the updated value for label_ip().
     u.labels.insert(pc, label);
+    if let Some((regs, vectors)) = plan {
+        u.rc.reg = regs;
+        u.rc_fixed = true;
+        u.vc = vectors;
+        for s in 0..NCREGS {
+            if regs[s] != 0xff { u.a.mov(CREGS[s], qword_ptr(r15 + xoff(regs[s] as u32))).unwrap(); }
+        }
+        for s in 0..8 {
+            if vectors[s] != 0xff { u.a.movdqu(VCREGS[s], xmmword_ptr(r15 + voff(vectors[s] as u32))).unwrap(); }
+        }
+        let mut body = u.a.create_label();
+        u.a.set_label(&mut body).unwrap();
+        u.loop_body = Some((pc, body));
+        LOOP_CACHE_BLOCKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if vectors != [0xff; 8] { VECTOR_LOOP_CACHE_BLOCKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+    }
     let mut cur = pc;
     let mut count = 0;
     loop {
@@ -2154,6 +2309,17 @@ impl<'a> E<'a> {
         self.commpage_fix();
         let load = load != 0;
         if v {
+            if matches!(kind, 2 | 3) {
+                if let Some(r) = self.vc_find(rt) {
+                    if load {
+                        if kind == 3 { a!(self, movq(r, qword_ptr(rax))) }
+                        else { a!(self, movd(r, dword_ptr(rax))) }
+                        a!(self, movdqu(xmmword_ptr(r15 + voff(rt)), r));
+                    } else if kind == 3 { a!(self, movq(qword_ptr(rax), r)) }
+                    else { a!(self, movd(dword_ptr(rax), r)) }
+                    return true;
+                }
+            }
             match (kind, load) {
                 (4, true) => {
                     a!(self, movdqu(xmm0, xmmword_ptr(rax)));
@@ -2803,35 +2969,57 @@ impl<'a> E<'a> {
             let mut done = self.new_label();
             a!(self, cmp(qword_ptr(r15 + off::FPCR as i32), 0));
             a!(self, jne(slow));
-            if double {
-                a!(self, movq(xmm0, qword_ptr(r15 + voff(rn))));
-                a!(self, movq(xmm1, qword_ptr(r15 + voff(rm))));
-                a!(self, movq(xmm2, qword_ptr(r15 + voff(ra))));
+            let n = self.scalar_src(rn, xmm0, double);
+            let m = self.scalar_src(rm, xmm1, double);
+            let addend = self.scalar_src(ra, xmm2, double);
+            // A loop accumulator can stay in its XMM register. NaN guards
+            // still run before the authoritative guest memory is changed.
+            let accumulator = if rd == ra { self.vc_find(rd) } else { None };
+            let result = accumulator.unwrap_or(xmm0);
+            if accumulator.is_some() {
+                if double {
+                    match mode {
+                        (0, 0) => a!(self, vfmadd231sd(result, n, m)),
+                        (0, _) => a!(self, vfnmadd231sd(result, n, m)),
+                        (_, 0) => a!(self, vfnmsub231sd(result, n, m)),
+                        _ => a!(self, vfmsub231sd(result, n, m)),
+                    }
+                } else {
+                    match mode {
+                        (0, 0) => a!(self, vfmadd231ss(result, n, m)),
+                        (0, _) => a!(self, vfnmadd231ss(result, n, m)),
+                        (_, 0) => a!(self, vfnmsub231ss(result, n, m)),
+                        _ => a!(self, vfmsub231ss(result, n, m)),
+                    }
+                }
+            } else if double {
+                if n != xmm0 { a!(self, movaps(xmm0, n)); }
                 match mode {
-                    (0, 0) => a!(self, vfmadd213sd(xmm0, xmm1, xmm2)),
-                    (0, _) => a!(self, vfnmadd213sd(xmm0, xmm1, xmm2)),
-                    (_, 0) => a!(self, vfnmsub213sd(xmm0, xmm1, xmm2)),
-                    _ => a!(self, vfmsub213sd(xmm0, xmm1, xmm2)),
+                    (0, 0) => a!(self, vfmadd213sd(xmm0, m, addend)),
+                    (0, _) => a!(self, vfnmadd213sd(xmm0, m, addend)),
+                    (_, 0) => a!(self, vfnmsub213sd(xmm0, m, addend)),
+                    _ => a!(self, vfmsub213sd(xmm0, m, addend)),
                 }
             } else {
-                a!(self, movd(xmm0, dword_ptr(r15 + voff(rn))));
-                a!(self, movd(xmm1, dword_ptr(r15 + voff(rm))));
-                a!(self, movd(xmm2, dword_ptr(r15 + voff(ra))));
+                if n != xmm0 { a!(self, movaps(xmm0, n)); }
                 match mode {
-                    (0, 0) => a!(self, vfmadd213ss(xmm0, xmm1, xmm2)),
-                    (0, _) => a!(self, vfnmadd213ss(xmm0, xmm1, xmm2)),
-                    (_, 0) => a!(self, vfnmsub213ss(xmm0, xmm1, xmm2)),
-                    _ => a!(self, vfmsub213ss(xmm0, xmm1, xmm2)),
+                    (0, 0) => a!(self, vfmadd213ss(xmm0, m, addend)),
+                    (0, _) => a!(self, vfnmadd213ss(xmm0, m, addend)),
+                    (_, 0) => a!(self, vfnmsub213ss(xmm0, m, addend)),
+                    _ => a!(self, vfmsub213ss(xmm0, m, addend)),
                 }
             }
             a!(self, vzeroupper());
-            if double { a!(self, ucomisd(xmm0, xmm0)) } else { a!(self, ucomiss(xmm0, xmm0)) }
+            if double { a!(self, ucomisd(result, result)) } else { a!(self, ucomiss(result, result)) }
             a!(self, jp(slow));
             // ARM scalar writes clear all higher lanes. The AVX scalar FMA
             // preserves source high lanes, so clear them explicitly.
-            if double { a!(self, movq(xmm0, xmm0)) }
-            else { a!(self, movd(eax, xmm0)); a!(self, movd(xmm0, eax)); }
-            a!(self, movdqu(xmmword_ptr(r15 + voff(rd)), xmm0));
+            if double { a!(self, movq(result, result)) }
+            else { a!(self, movd(eax, result)); a!(self, movd(result, eax)); }
+            if let Some(dst) = self.vc_find(rd) {
+                if dst != result { a!(self, movaps(dst, result)); }
+            }
+            a!(self, movdqu(xmmword_ptr(r15 + voff(rd)), result));
             a!(self, jmp(done));
             self.u.a.set_label(&mut slow).unwrap();
             self.fallback(insn);
