@@ -19,11 +19,6 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Rust
-          command: |
-            command -v rustup || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            [ ! -f ~/.cargo/env ] || echo '. ~/.cargo/env' >> "$BASH_ENV"
-      - run:
           name: Mac checks
           command: tests/mac/check.sh
           no_output_timeout: 16m

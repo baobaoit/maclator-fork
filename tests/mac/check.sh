@@ -1,12 +1,15 @@
 #!/bin/bash
-# Every check for an Apple Silicon Mac. Maclator is an x86-64 program and runs under Rosetta 2 here; the arm64
-# system libraries that its guests need are the Mac's own. See docs/CI.md for what this does and doesn't show.
+# Every check for a Mac. On Apple Silicon, Maclator runs under Rosetta 2, and the arm64 system libraries that its
+# guests need are the Mac's own. An Intel Mac doesn't have those, so it only does the checks without guests.
+# See docs/CI.md for what this does and doesn't show.
 #   tests/mac/check.sh          all of it
-#   tests/mac/check.sh NAME...  only these (see ALL below); most need `build` to have run before
+#   tests/mac/check.sh NAME...  only these (see ALL and INTEL below); most need `build` to have run before
 # MAX_MINUTES=30 stops after that time. Works with the bash 3.2 that macOS has.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit
 ALL="machine build units interpreter selftests hello guests signals children plan cache bench gpu"
+INTEL="machine build units selftests plan gpu"
+export PATH="$PATH:$HOME/.cargo/bin"
 export CARGO_TERM_COLOR=never
 TARGET=x86_64-apple-darwin
 MACLATOR=target/$TARGET/release/maclator
@@ -44,9 +47,21 @@ need_guests() { # the arm64 test programs
     codesign -f -s - "$GUESTS"/* && touch "$WORK/guests-built"
 }
 
+x86_features() {
+  arch -x86_64 sysctl machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features \
+    hw.optional.avx1_0 hw.optional.avx2_0 hw.optional.fma
+}
+
 # ---- the checks ----
 
 machine() {
+  if [ -n "${CI:-}" ] && ! command -v rustup > /dev/null; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal || return
+  fi
+  if [ "$(uname -m)" = x86_64 ]; then
+    sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; x86_features
+    return 0
+  fi
   if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
     local install="sudo softwareupdate --install-rosetta --agree-to-license"
     [ -n "${CI:-}" ] || { echo "Rosetta 2 is missing. To install it: $install"; return 1; }
@@ -54,8 +69,7 @@ machine() {
   fi
   sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
   echo "--- what an x86-64 program sees under Rosetta"
-  arch -x86_64 sysctl machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features \
-    hw.optional.avx1_0 hw.optional.avx2_0 hw.optional.fma
+  x86_features
   echo "--- arm64 system libraries"
   lipo -archs /usr/lib/dyld
   ls -lh "$SYSROOT" | head -n 40
@@ -180,10 +194,14 @@ seconds_for() {
 
 if [ "${1:-}" = --run ]; then "$2"; exit; fi
 
-[ "$(uname -sm)" = "Darwin arm64" ] || { echo "this needs an Apple Silicon Mac; on Linux use tests/linux/check.sh" >&2; exit 2; }
+case $(uname -sm) in
+  "Darwin arm64") ;;
+  "Darwin x86_64") ALL=$INTEL ;;
+  *) echo "this needs a Mac; on Linux use tests/linux/check.sh" >&2; exit 2 ;;
+esac
 [ $# -gt 0 ] || set -- $ALL
 for name in "$@"; do
-  case " $ALL " in *" $name "*) ;; *) echo "no check named $name; there are: $ALL" >&2; exit 2 ;; esac
+  case " $ALL " in *" $name "*) ;; *) echo "no check named $name for this Mac; there are: $ALL" >&2; exit 2 ;; esac
 done
 mkdir -p "$WORK"
 summary="" failed=0

@@ -1,4 +1,4 @@
-# The checks in tests/mac/check.sh on Apple Silicon runners, one step for each. See docs/CI.md.
+# The checks in tests/mac/check.sh, one step for each. See docs/CI.md.
 name: Mac
 
 on:
@@ -15,6 +15,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # GitHub is rarely short of Intel machines, but they lack the arm64 system libraries, so no arm64 program runs here.
+  intel:
+    name: macos-26-intel (real Intel CPU, no arm64 programs)
+    runs-on: macos-26-intel
+    timeout-minutes: 30 # these machines sometimes hang, and then only this limit ends the job
+    steps:
+      - uses: actions/checkout@v7
+      - name: The machine
+        run: tests/mac/check.sh machine
+      - name: Build maclator
+        id: build
+        run: tests/mac/check.sh build
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: tests/mac/check.sh units
+      - name: JIT self-tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh selftests
+      - name: Launch plan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/mac/check.sh plan
+      - name: GPU bridge and launcher build
+        if: ${{ !cancelled() }}
+        run: tests/mac/check.sh gpu
+
   rosetta:
     name: ${{ matrix.os }} (Apple Silicon + Rosetta 2)
     strategy:

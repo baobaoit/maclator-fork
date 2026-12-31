@@ -7,9 +7,10 @@ program on an Apple Silicon Mac through Rosetta 2.
 |---|---|---|---|
 | x86-64 Linux: a PC, a cloud session, GitHub Actions | `tests/linux/check.sh` | 1–2 min | the macOS code type-checks; unit tests; JIT self-tests, also with each optimisation off; arm64 programs print what they print natively, also while signals arrive |
 | Apple Silicon Mac: GitHub Actions, CircleCI or your own | `tests/mac/check.sh` | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
+| Intel Mac: GitHub Actions or your own | `tests/mac/check.sh` | minutes | the macOS build; unit tests; JIT self-tests on a real Intel CPU; what would be started for an app; the GPU bridge and the launcher compile |
 | Intel Mac | by hand | – | speed, Metal, real apps |
 
-Both run in GitHub Actions on every push to `main` and `claude/**` branches and on pull requests.
+All but the last run in GitHub Actions on every push to `main` and `claude/**` branches and on pull requests.
 [CircleCI](#circleci-when-github-has-no-mac-free) runs the Mac checks only when asked.
 
 ## On Linux
@@ -60,8 +61,9 @@ tests/mac/check.sh build hello signals  # some of it; the names are at the top o
 ```
 
 Two limits come from outside. GitHub cancels a job that gets no machine within 15 minutes, which has been common since
-November 2026: run it again from the Actions tab, or use CircleCI. And Apple keeps Rosetta for general use only through macOS 27, so the
-workflow names its macOS versions instead of using `macos-latest`.
+November 2026: run it again from the Actions tab, or use CircleCI. Don't re-run an old run while a newer one of the same
+branch is going, because that cancels the newer one. And Apple keeps Rosetta for general use only through macOS 27, so
+the workflow names its macOS versions instead of using `macos-latest`.
 
 ### CircleCI, when GitHub has no Mac free
 
@@ -78,6 +80,12 @@ To run the checks, add the label `run-ci` to a pull request. Later pushes to it 
 and add it again. Without a pull request, choose the project and the branch in CircleCI, then "Trigger Pipeline", and add
 the parameter `mac` (boolean) with the value `true`. CircleCI's API can start it too (`POST /api/v2/project/.../pipeline/run`, with a personal API
 token); the project's address and definition ID for that are in its settings.
+
+## On GitHub's Intel Macs
+
+GitHub is rarely short of Intel machines, so this job can give a first answer from macOS while the others wait. It runs the checks that don't start an arm64 program: Intel Macs don't have Apple's arm64 system libraries, and this public
+repository can't provide them. GitHub is going to give up its Intel machines, so every check here also runs on Apple
+Silicon.
 
 ## From a phone or a cloud session
 
