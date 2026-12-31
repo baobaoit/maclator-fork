@@ -6,7 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`, with `-beta.N` for pre-releases. The curren
 ## [Unreleased]
 
 Upstream's fixes up to `2d2f5b3`, without the parts that make translated code slower. What was taken, what was
-postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not run on a Mac yet.
+postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not tried by hand on an Intel Mac yet.
 
 ### Added
 - `maclator Some.app` starts the app's main program. For Chromium-based apps it also turns on the GPU bridge for the
@@ -17,6 +17,8 @@ postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not 
 
 ### Fixed
 - Metal reflection and `NSError` outputs are returned to the program.
+- Programs no longer crash at random while they start with "pointer range initial reservation failed": the arm64
+  memory allocator wanted a place that the system libraries already had.
 - A bad path pointer in a system call returns an error instead of crashing.
 - Child programs with a 64-bit fat header, or headers in the other byte order, are recognised when choosing whether
   they run natively or through Maclator.

@@ -57,6 +57,8 @@ Open problems, the bug list (so you recognise symptoms), and a short history.
   MIB query now answer the overridden names too (Homebrew: "Cannot install on Intel processor").
 - `malloc: nano zone abandoned due to inability to reserve vm space` → host and guest nano zones both live at
   `0x6000_0000_0000`; maclator re-execs itself with `MallocNanoZone=0` (not passed to the guest).
+- `BUG IN LIBMALLOC: pointer range initial reservation failed` at random starts → libmalloc reserves 24 GiB at a random
+  place from 16 GiB on, where the shared cache already is; `malloc_entropy` in `loader.rs` now leads it above.
 - Pages/Numbers/Keynote `os_crash` in CloudKit (`kCKCloudServicesEntitlementKey`) → `csops` about the guest itself
   now answers from the guest's own signature (entitlements without `app-sandbox`, identity, team ID): `codesign.rs`.
 - OneNote: JavaScriptCore `WTF::Thread::getRegisters` release assert → `thread_suspend/resume/get_state` emulated
