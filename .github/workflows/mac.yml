@@ -1,22 +1,31 @@
 # The checks in tests/mac/check.sh, one step for each. See docs/CI.md.
+# A push runs the Intel part. The ARM part only starts by hand, because GitHub is often short of ARM Macs.
 name: Mac
+run-name: ${{ startsWith(inputs.arm, 'macos-') && format('ARM tests on {0}', inputs.arm) || '' }}
 
 on:
   push:
     branches: [main, 'claude/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      arm:
+        description: ARM tests on
+        type: choice
+        options: [first free, macos-26, macos-15, 'no'] # "first free" starts the others and also runs the Intel part
+        default: first free
 
 permissions:
   contents: read
 
 concurrency:
-  group: mac-${{ github.ref }}
+  group: mac-${{ github.ref }}-${{ inputs.arm }} # started by hand, it doesn't replace what a push started
   cancel-in-progress: true
 
 jobs:
   # GitHub is rarely short of Intel machines, but they lack the arm64 system libraries, so no arm64 program runs here.
   intel:
+    if: ${{ !startsWith(inputs.arm, 'macos-') }}
     name: macos-26-intel (real Intel CPU, no arm64 programs)
     runs-on: macos-26-intel
     timeout-minutes: 30 # these machines sometimes hang, and then only this limit ends the job
@@ -40,15 +49,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: tests/mac/check.sh gpu
 
-  rosetta:
-    name: ${{ matrix.os }} (Apple Silicon + Rosetta 2)
-    strategy:
-      fail-fast: false
-      matrix:
-        # Not macos-latest: Apple drops Rosetta for general use after macOS 27. Two versions also because GitHub is
-        # often short of these machines, and a job that gets none within 15 minutes is cancelled.
-        os: [macos-26, macos-15]
-    runs-on: ${{ matrix.os }}
+  first-free:
+    if: ${{ inputs.arm == 'first free' }}
+    name: The first free ARM Mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      actions: write # to start and cancel the runs below
+    steps:
+      - uses: actions/checkout@v7
+      - name: ARM tests on the first machine that GitHub has
+        run: exec tests/mac/first-free.sh macos-26 macos-15 # exec: so that it notices when it is cancelled
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  arm:
+    if: ${{ startsWith(inputs.arm, 'macos-') }}
+    name: ${{ inputs.arm || 'ARM Mac, only by hand' }} (Apple Silicon + Rosetta 2)
+    # Not macos-latest: Apple drops Rosetta for general use after macOS 27.
+    runs-on: ${{ inputs.arm || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7

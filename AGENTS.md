@@ -22,11 +22,14 @@ hasn't run on a Mac.
 The Mac workflow runs `tests/mac/check.sh`: everything on Apple Silicon, and on Intel what doesn't start an arm64 program.
 A pass on Intel alone says nothing about system calls, threads or the translation cache.
 
-CircleCI can run it too, on Apple Silicon, when a pull request gets the label `run-ci`. Its free minutes are few: add that
-label only when the user asks.
+A push to `main` or a `claude/**` branch starts the Linux and the Intel part, and cancels an earlier run of that branch that
+hasn't finished. **The Apple Silicon part never starts by itself**, so after a change to macOS code, say that it hasn't
+run and offer to start it. Do so only when the user agrees:
 
-A push to `main` or a `claude/**` branch starts both GitHub workflows and cancels an earlier one of that branch that hasn't
-finished. The Mac jobs can wait a long time for a machine, so look at them before you push again.
+- on GitHub, free but often without a machine for an hour: the workflow "Mac" by hand, with `arm` set to `first free`;
+- on CircleCI, within minutes but with few free ones: the label `run-ci` on a pull request, or the parameter `mac`.
+
+[docs/CI.md](docs/CI.md#on-apple-silicon) has the commands.
 
 ## Where things are
 

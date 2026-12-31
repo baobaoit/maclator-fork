@@ -10,8 +10,9 @@ program on an Apple Silicon Mac through Rosetta 2.
 | Intel Mac: GitHub Actions or your own | `tests/mac/check.sh` | about 6 min | the macOS build; unit tests; JIT self-tests on a real Intel CPU; what would be started for an app; the GPU bridge and the launcher compile |
 | Intel Mac | by hand | – | speed, Metal, real apps |
 
-All but the last run in GitHub Actions on every push to `main` and `claude/**` branches and on pull requests.
-[CircleCI](#circleci-when-github-has-no-mac-free) runs the Mac checks only when asked.
+On every push to `main` and `claude/**` branches and on pull requests, GitHub Actions runs the Linux and the Intel part.
+The Apple Silicon part only runs when someone starts it: [on GitHub](#starting-it-on-github) or
+[on CircleCI](#circleci-when-github-has-no-mac-free).
 
 ## On Linux
 
@@ -60,10 +61,23 @@ tests/mac/check.sh                      # everything
 tests/mac/check.sh build hello signals  # some of it; the names are at the top of the script
 ```
 
-Two limits come from outside. GitHub cancels a job that gets no machine within 15 minutes, which has been common since
-November 2026: run it again from the Actions tab, or use CircleCI. Don't re-run an old run while a newer one of the same
-branch is going, because that cancels the newer one. And Apple keeps Rosetta for general use only through macOS 27, so
-the workflow names its macOS versions instead of using `macos-latest`.
+Apple keeps Rosetta for general use only through macOS 27, so the workflow names its macOS versions instead of using
+`macos-latest`.
+
+### Starting it on GitHub
+
+In the Actions tab, choose "Mac", then "Run workflow", the branch, and where the ARM tests shall run:
+
+- **first free**: asks for a `macos-26` and a `macos-15` machine at once, keeps the one that comes first and cancels the
+  other. GitHub cancels a job that gets no machine within 15 minutes, which has been common since November 2026; then it
+  asks again, four times in all, so it can take an hour to give up. [`first-free.sh`](../tests/mac/first-free.sh) does
+  this on a Linux machine, and shows the result of each step. The Intel part runs beside it.
+- **macos-26** or **macos-15**: only that one, once.
+- **no**: only the Intel part.
+
+GitHub shows the button only when the workflow file is on the `main` branch. From a terminal:
+`gh workflow run mac.yml --ref BRANCH -f arm='first free'`. A push doesn't stop what was started by hand; starting the
+same choice again for the same branch does.
 
 ### CircleCI, when GitHub has no Mac free
 
@@ -83,8 +97,7 @@ token); the project's address and definition ID for that are in its settings.
 
 ## On GitHub's Intel Macs
 
-GitHub is rarely short of Intel machines, so this job can give a first answer from macOS while the others wait. It runs
-the checks that don't start an arm64 program: Intel Macs don't have Apple's arm64 system libraries, and this public
+GitHub is rarely short of Intel machines, so every push gets a first answer from macOS here. This job runs the checks that don't start an arm64 program: Intel Macs don't have Apple's arm64 system libraries, and this public
 repository can't provide them. GitHub is going to give up its Intel machines, so every check here also runs on Apple
 Silicon.
 
@@ -92,7 +105,8 @@ Silicon.
 
 1. Ask for the change. The session edits the code and runs `tests/linux/check.sh` (and `compare.py` if the change is
    about speed) on its own machine; [AGENTS.md](../AGENTS.md) tells it to.
-2. It pushes to a `claude/**` branch, which starts both workflows.
-3. The results are in the Actions tab, one line per kind of test. The session can read them too, and fix what failed.
+2. It pushes to a `claude/**` branch, which starts the Linux and the Intel part.
+3. If the change touches macOS code, let it start the Apple Silicon part, or start it yourself in the Actions tab.
+4. The results are in the Actions tab, one line per kind of test. The session can read them too, and fix what failed.
 
 Before a release, someone still has to start a few real apps on an Intel Mac.
