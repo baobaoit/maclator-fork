@@ -203,6 +203,36 @@ fn run_pair_fixtures(code: u64) -> (usize, usize) {
     (cases, yields)
 }
 
+/// Loops that use no registers leave nothing to cache. Translating one must not fail.
+fn run_empty_fixtures(code: u64) -> usize {
+    const NOP: u32 = 0xd503_201f;
+    let write = |program: &[u32]| {
+        unsafe { for (i, &word) in program.iter().enumerate() { *((code as *mut u32).add(i)) = word; } }
+        invalidate_range(code, (program.len() * 4) as u64);
+    };
+    // nop; b.ne back; svc: with Z set it leaves the loop at once.
+    write(&[NOP, 0x54ff_ffe1, 0xd400_1001]);
+    let mut init = Cpu::new();
+    init.pc = code;
+    init.set_nzcv(4);
+    let mut translated = clone_arch(&init);
+    setup_cpu(&mut translated);
+    let mut hops = 0;
+    loop {
+        let host = lookup_or_translate(translated.pc);
+        unsafe { maclator_jit_enter(&mut translated, host); }
+        if translated.exit_reason == EXIT_SVC { break; }
+        assert_eq!(translated.exit_reason, EXIT_CONTINUE);
+        hops += 1;
+        assert!(hops < 4, "empty loop did not end");
+    }
+    assert_eq!(snapshot(&translated), snapshot(&init), "empty loop changed the state");
+    // nop; b back: never ends, so only translate it.
+    write(&[NOP, 0x17ff_ffff]);
+    lookup_or_translate(code);
+    2
+}
+
 /// Integrate as `--selftest-jit loopcache [count]`. There are 640 deterministic
 /// FP loop shapes, 96 integer loops, 48 pair fixtures, and additional random cases.
 pub fn run(count: usize) {
@@ -223,6 +253,7 @@ pub fn run(count: usize) {
     let before_loops = emit::LOOP_CACHE_BLOCKS.load(Ordering::Relaxed);
     let before_vectors = emit::VECTOR_LOOP_CACHE_BLOCKS.load(Ordering::Relaxed);
     let before_calls = COMMPAGE_CALLS.load(Ordering::Relaxed);
+    ok += run_empty_fixtures(code);
     let (pair_cases, pair_yields) = run_pair_fixtures(code);
     ok += pair_cases;
     yields += pair_yields;

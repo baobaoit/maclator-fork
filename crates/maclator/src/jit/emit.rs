@@ -940,7 +940,12 @@ fn loop_plan(u: &Unit, pc: u64, words: &[u32], read: &dyn Fn(u64) -> Option<u32>
         for (slot, reg) in result.iter_mut().zip(order) { *slot = reg as u8; }
         result
     }
-    Some((top(&g), if vectors_ok { top(&v) } else { [0xff; 8] }))
+    let regs = top(&g);
+    let vectors = if vectors_ok { top(&v) } else { [0xff; 8] };
+    // Nothing to load before the loop: its body would start where the block does, and the assembler
+    // refuses two labels on one instruction.
+    if regs == [0xff; NCREGS] && vectors == [0xff; 8] { return None; }
+    Some((regs, vectors))
 }
 
 /// Translate one basic block starting at `pc` into `u`. The caller must have
