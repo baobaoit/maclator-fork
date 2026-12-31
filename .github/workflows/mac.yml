@@ -1,31 +1,24 @@
 # The checks in tests/mac/check.sh, one step for each. See docs/CI.md.
-# A push runs the Intel part. The ARM part only starts by hand, because GitHub is often short of ARM Macs.
+# Only on Intel for now: GitHub is short of ARM Macs. To bring them back, revert the commit "Mac workflow: Intel only
+# for now".
 name: Mac
-run-name: ${{ startsWith(inputs.arm, 'macos-') && format('ARM tests on {0}', inputs.arm) || '' }}
 
 on:
   push:
     branches: [main, 'claude/**']
   pull_request:
   workflow_dispatch:
-    inputs:
-      arm:
-        description: ARM tests on
-        type: choice
-        options: [first free, macos-26, macos-15, 'no'] # "first free" starts the others and also runs the Intel part
-        default: first free
 
 permissions:
   contents: read
 
 concurrency:
-  group: mac-${{ github.ref }}-${{ inputs.arm }} # started by hand, it doesn't replace what a push started
+  group: mac-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   # GitHub is rarely short of Intel machines, but they lack the arm64 system libraries, so no arm64 program runs here.
   intel:
-    if: ${{ !startsWith(inputs.arm, 'macos-') }}
     name: macos-26-intel (real Intel CPU, no arm64 programs)
     runs-on: macos-26-intel
     timeout-minutes: 30 # these machines sometimes hang, and then only this limit ends the job
@@ -45,68 +38,6 @@ jobs:
       - name: Launch plan
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tests/mac/check.sh plan
-      - name: GPU bridge and launcher build
-        if: ${{ !cancelled() }}
-        run: tests/mac/check.sh gpu
-
-  first-free:
-    if: ${{ inputs.arm == 'first free' }}
-    name: The first free ARM Mac
-    runs-on: ubuntu-latest
-    timeout-minutes: 130
-    permissions:
-      contents: read
-      actions: write # to start and cancel the runs below
-    steps:
-      - uses: actions/checkout@v7
-      - name: ARM tests on the first machine that GitHub has
-        run: exec tests/mac/first-free.sh macos-26 macos-15 # exec: so that it notices when it is cancelled
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  arm:
-    if: ${{ startsWith(inputs.arm, 'macos-') }}
-    name: ARM Mac (Apple Silicon + Rosetta 2) # the run's title says which; an expression here isn't filled in when skipped
-    # Not macos-latest: Apple drops Rosetta for general use after macOS 27.
-    runs-on: ${{ inputs.arm || 'macos-26' }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - name: The machine
-        run: tests/mac/check.sh machine
-      - name: Build maclator (x86-64)
-        id: build
-        run: tests/mac/check.sh build
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: tests/mac/check.sh units
-      - name: Interpreter against this machine's CPU
-        if: ${{ !cancelled() }}
-        run: tests/mac/check.sh interpreter
-      - name: JIT self-tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh selftests
-      - name: Hello from arm64
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh hello
-      - name: Guests end as they do natively
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh guests
-      - name: Guest signals, JIT and interpreter
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh signals
-      - name: Child processes
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh children
-      - name: Launch plan
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh plan
-      - name: Translation cache
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh cache
-      - name: Benchmark (completes; the times mean nothing here)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: tests/mac/check.sh bench
       - name: GPU bridge and launcher build
         if: ${{ !cancelled() }}
         run: tests/mac/check.sh gpu

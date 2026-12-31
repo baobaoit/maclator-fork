@@ -16,20 +16,17 @@ self-tests, others only in the programs. [docs/CI.md](docs/CI.md) describes the 
 figures.
 
 These checks don't run any macOS code. Loading programs, system calls, threads and the translation cache are only
-tested by the Mac workflow, and speed, Metal and full apps only by hand on an Intel Mac. Say in your summary what
+tested on an Apple Silicon Mac, and speed, Metal and full apps only by hand on an Intel Mac. Say in your summary what
 hasn't run on a Mac.
 
-The Mac workflow runs `tests/mac/check.sh`: everything on Apple Silicon, and on Intel what doesn't start an arm64 program.
+`tests/mac/check.sh` runs everything on Apple Silicon, and on Intel only what doesn't start an arm64 program.
 A pass on Intel alone says nothing about system calls, threads or the translation cache.
 
 A push to `main` or a `claude/**` branch starts the Linux and the Intel part, and cancels an earlier run of that branch that
 hasn't finished. **The Apple Silicon part never starts by itself**, so after a change to macOS code, say that it hasn't
-run and offer to start it. Do so only when the user agrees:
-
-- on GitHub, free but often without a machine for an hour: the workflow "Mac" by hand, with `arm` set to `first free`;
-- on CircleCI, within minutes but with few free ones: the label `run-ci` on a pull request, or the parameter `mac`.
-
-[docs/CI.md](docs/CI.md#on-apple-silicon) has the commands.
+run and offer to start it. Do so only when the user agrees: on CircleCI, with the label `run-ci` on a pull request or the
+parameter `mac`. Its free minutes are few. GitHub's ARM Macs are not used for now.
+[docs/CI.md](docs/CI.md#on-apple-silicon) has the details.
 
 ## Where things are
 

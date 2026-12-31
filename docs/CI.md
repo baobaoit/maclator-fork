@@ -6,13 +6,12 @@ program on an Apple Silicon Mac through Rosetta 2.
 | Where | Command | Time | What it covers |
 |---|---|---|---|
 | x86-64 Linux: a PC, a cloud session, GitHub Actions | `tests/linux/check.sh` | 1–2 min | the macOS code type-checks; unit tests; JIT self-tests, also with each optimisation off; arm64 programs print what they print natively, also while signals arrive |
-| Apple Silicon Mac: GitHub Actions, CircleCI or your own | `tests/mac/check.sh` | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
+| Apple Silicon Mac: CircleCI or your own | `tests/mac/check.sh` | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
 | Intel Mac: GitHub Actions or your own | `tests/mac/check.sh` | about 6 min | the macOS build; unit tests; JIT self-tests on a real Intel CPU; what would be started for an app; the GPU bridge and the launcher compile |
 | Intel Mac | by hand | – | speed, Metal, real apps |
 
 On every push to `main` and `claude/**` branches and on pull requests, GitHub Actions runs the Linux and the Intel part.
-The Apple Silicon part only runs when someone starts it: [on GitHub](#starting-it-on-github) or
-[on CircleCI](#circleci-when-github-has-no-mac-free).
+The Apple Silicon part only runs when someone starts it [on CircleCI](#circleci-when-github-has-no-mac-free).
 
 ## On Linux
 
@@ -61,23 +60,10 @@ tests/mac/check.sh                      # everything
 tests/mac/check.sh build hello signals  # some of it; the names are at the top of the script
 ```
 
-Apple keeps Rosetta for general use only through macOS 27, so the workflow names its macOS versions instead of using
-`macos-latest`.
+GitHub's Apple Silicon machines are not used for now: since November 2026 a job there often gets none, and GitHub cancels
+it after 15 minutes. The commit "Mac workflow: Intel only for now" took them out; revert it to have them back.
 
-### Starting it on GitHub
-
-In the Actions tab, choose "Mac", then "Run workflow", the branch, and where the ARM tests shall run:
-
-- **first free**: asks for a `macos-26` and a `macos-15` machine at once, keeps the one that comes first and cancels the
-  other. GitHub cancels a job that gets no machine within 15 minutes, which has been common since November 2026; then it
-  asks again, four times in all, so it can take an hour to give up. [`first-free.sh`](../tests/mac/first-free.sh) does
-  this on a Linux machine, and shows the result of each step. The Intel part runs beside it.
-- **macos-26** or **macos-15**: only that one, once.
-- **no**: only the Intel part.
-
-GitHub shows the button only when the workflow file is on the `main` branch. From a terminal:
-`gh workflow run mac.yml --ref BRANCH -f arm='first free'`. A push doesn't stop what was started by hand; starting the
-same choice again for the same branch does.
+Apple keeps Rosetta for general use only through macOS 27.
 
 ### CircleCI, when GitHub has no Mac free
 
@@ -106,7 +92,7 @@ can't provide them. GitHub is going to give up its Intel machines, so every chec
 1. Ask for the change. The session edits the code and runs `tests/linux/check.sh` (and `compare.py` if the change is
    about speed) on its own machine; [AGENTS.md](../AGENTS.md) tells it to.
 2. It pushes to a `claude/**` branch, which starts the Linux and the Intel part.
-3. If the change touches macOS code, let it start the Apple Silicon part, or start it yourself in the Actions tab.
+3. If the change touches macOS code, let it start the Apple Silicon part on CircleCI, or start it yourself.
 4. The results are in the Actions tab, one line per kind of test. The session can read them too, and fix what failed.
 
 Before a release, someone still has to start a few real apps on an Intel Mac.
