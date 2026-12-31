@@ -83,7 +83,8 @@ token); the project's address and definition ID for that are in its settings.
 
 ## On GitHub's Intel Macs
 
-GitHub is rarely short of Intel machines, so this job can give a first answer from macOS while the others wait. It runs the checks that don't start an arm64 program: Intel Macs don't have Apple's arm64 system libraries, and this public
+GitHub is rarely short of Intel machines, so this job can give a first answer from macOS while the others wait. It runs
+the checks that don't start an arm64 program: Intel Macs don't have Apple's arm64 system libraries, and this public
 repository can't provide them. GitHub is going to give up its Intel machines, so every check here also runs on Apple
 Silicon.
 
