@@ -13,6 +13,7 @@ postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not 
   GPU process; `--no-gpu` prevents that, and `--dry-run` shows what would be started.
 - Programs' own signal handlers run, for example for Ctrl-C. A loop that makes no calls finishes first.
 - `--overlay-root` for local Xcode components (experimental), and macOS 13 as a host.
+- `scripts/docker-build.sh` builds Maclator.app without installing Rust, using Docker.
 - JIT self-tests `fma`, `branchcache`, `operandcache`, `cselchain`, `loopcache` and `wake`.
 
 ### Fixed

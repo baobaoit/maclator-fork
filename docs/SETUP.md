@@ -34,6 +34,12 @@ Make sure `~/bin` is on your `PATH` (`export PATH="$HOME/bin:$PATH"` in `~/.zshr
 The GPU bridge libraries are only used with `maclator --gpu`; they are searched in `$MACLATOR_GPU_DIR`, next to
 the `maclator` binary (and its `gpu/` subdirectory) and `~/.maclator/gpu`; the installer uses `~/bin/gpu/`.
 
+### Without installing Rust
+
+With Docker, `scripts/docker-build.sh` compiles `maclator` in a Linux container and builds the rest with the Command
+Line Tools. The result is a self-contained `app/out/Maclator.app`; nothing is installed. `scripts/docker-build.sh check`
+runs the [Linux checks](CI.md#on-linux) the same way. The script's first lines say how to remove what it leaves in Docker.
+
 ## 2. Get the arm64 userland (the dyld shared cache)
 
 Maclator needs the arm64e **dyld shared cache** of a macOS release for Apple Silicon: one big file set that
