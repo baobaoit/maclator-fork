@@ -24,9 +24,9 @@ A pass on Intel alone says nothing about system calls, threads or the translatio
 
 A push to `main` or a `claude/**` branch starts the Linux and the Intel part, and cancels an earlier run of that branch that
 hasn't finished. **The Apple Silicon part never starts by itself**, so after a change to macOS code, say that it hasn't
-run and offer to start it. Do so only when the user agrees: on CircleCI, with the label `run-ci` on a pull request or the
-parameter `mac`. Its free minutes are few. GitHub's ARM Macs are not used for now.
-[docs/CI.md](docs/CI.md#on-apple-silicon) has the details.
+run. Start it only when the user asks for it: on CircleCI, with the label `run-ci` on a pull request or the parameter
+`mac`. Its free minutes are few. GitHub's ARM Macs are not used for now. [docs/CI.md](docs/CI.md#on-apple-silicon) has the
+details, and the known failures that are skipped.
 
 ## Where things are
 

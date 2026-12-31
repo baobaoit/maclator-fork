@@ -60,8 +60,8 @@ adds nothing to translated code. In a test with a signal every millisecond, the 
 0.1 ms (SQLite), 3 ms (Lua) and 42 ms (zlib).
 
 **Limit:** a loop with no call, return or indirect branch in it finishes before the signal is seen. A program that has
-its own Ctrl-C handler and is stuck in such a loop has to be ended with `kill -9`. The Mac check `signals` fails because of
-this in its case `alarm` with the JIT; with the interpreter it passes.
+its own Ctrl-C handler and is stuck in such a loop has to be ended with `kill -9`. The Mac check
+`signals` skips its case `alarm` with the JIT for this reason ([known failures](CI.md#known-failures)).
 
 ## How it was measured, and what was not
 

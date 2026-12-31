@@ -65,6 +65,17 @@ it after 15 minutes. The commit "Mac workflow: Intel only for now" took them out
 
 Apple keeps Rosetta for general use only through macOS 27.
 
+### Known failures
+
+These are skipped until there is a solution, so that a failed run means something new. The results still name them.
+
+| Check | Skipped | Why | What a solution needs |
+|---|---|---|---|
+| `signals` | the case `alarm` with the JIT; with the interpreter it runs and passes | a loop with no call, return or indirect branch in it doesn't notice a signal, so the program hangs | a way to stop such a loop that doesn't slow translated code down: upstream's costs about 10% ([UPSTREAM.md](UPSTREAM.md#signals-without-the-budget)) |
+
+To try one again on an Apple Silicon Mac, remove its `--skip` in `tests/mac/check.sh`. Once it passes, also remove it from
+`skipped_in` there and from this table.
+
 ### CircleCI, when GitHub has no Mac free
 
 [`.circleci/config.yml`](../.circleci/config.yml) runs the same script. CircleCI's free plan has 30,000 credits a month

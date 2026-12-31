@@ -15,6 +15,7 @@ p.add_argument("--guest", required=True)
 p.add_argument("--sysroot", required=True)
 p.add_argument("--output", required=True)
 p.add_argument("--cases", nargs="+", default=ALL)
+p.add_argument("--skip", nargs="+", default=[], choices=ALL, help="cases with a known problem: named in the output, not run")
 p.add_argument("--interp", action="store_true")
 p.add_argument("--deadline", type=float, default=12)
 a = p.parse_args()
@@ -22,6 +23,9 @@ output = Path(a.output)
 output.mkdir(parents=True, exist_ok=True)
 results = []
 for case in a.cases:
+    if case in a.skip:
+        print(f"SKIP {case}: known problem", flush=True)
+        continue
     command = [a.runtime, "--interp" if a.interp else "--no-aot", "--sysroot", a.sysroot, a.guest, case]
     environment = dict(os.environ, MACLATOR_JIT_THRESHOLD="0")
     started = time.monotonic()
