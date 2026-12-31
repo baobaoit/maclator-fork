@@ -85,11 +85,15 @@ fn parse<R: Read + Seek>(file: &mut R, len: u64) -> io::Result<Vec<Slice>> {
     Ok(slices)
 }
 
+/// Whether a Mach-O has an arm64 and an x86-64 slice. None if `path` is not a Mach-O.
+pub fn arm64_and_x86_64(path: &str) -> Option<(bool, bool)> {
+    let slices = read_slices(&mut File::open(path).ok()?).ok()?;
+    let has = |cpu| slices.iter().any(|s| s.cpu == cpu);
+    Some((has(CPU_TYPE_ARM64), has(CPU_TYPE_X86_64)))
+}
+
 pub fn arm64_only(path: &str) -> bool {
-    let Ok(mut f) = File::open(path) else { return false };
-    let Ok(s) = read_slices(&mut f) else { return false };
-    s.iter().any(|a| a.cpu == CPU_TYPE_ARM64)
-        && !s.iter().any(|a| a.cpu == CPU_TYPE_X86_64)
+    arm64_and_x86_64(path) == Some((true, false))
 }
 
 #[cfg(test)]
@@ -130,6 +134,27 @@ mod tests {
             assert_eq!(s.len(), cpus.len());
             assert_eq!(s.last().unwrap().cpu, CPU_TYPE_X86_64);
         }}
+    }
+
+    #[test]
+    fn child_programs_are_recognised_by_every_header() {
+        let path = std::env::temp_dir().join(format!("maclator-slices-{}", std::process::id()));
+        let name = path.to_str().unwrap();
+        let mut late = vec![0x0100_0100; 8];
+        late.insert(0, CPU_TYPE_ARM64);
+        for wide in [false, true] { for be in [false, true] {
+            std::fs::write(&path, fat(wide, be, &[CPU_TYPE_ARM64])).unwrap();
+            assert_eq!(arm64_and_x86_64(name), Some((true, false)), "wide {wide}, big-endian {be}");
+            assert!(arm64_only(name));
+            let mut cpus = late.clone();
+            cpus.push(CPU_TYPE_X86_64); // after more than eight others
+            std::fs::write(&path, fat(wide, be, &cpus)).unwrap();
+            assert_eq!(arm64_and_x86_64(name), Some((true, true)), "wide {wide}, big-endian {be}");
+        }}
+        std::fs::write(&path, "#!/bin/sh\necho a script, not a program\n").unwrap();
+        assert_eq!(arm64_and_x86_64(name), None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(arm64_and_x86_64(name), None);
     }
 
     #[test]

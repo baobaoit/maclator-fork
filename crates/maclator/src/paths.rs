@@ -111,7 +111,7 @@ pub fn hides_from_dyld(path: &str) -> bool {
     if let Some(&v) = SEEN.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
         return v;
     }
-    let v = matches!(crate::spawn::arm64_slices(path), Some((false, true)));
+    let v = matches!(crate::slices::arm64_and_x86_64(path), Some((false, true)));
     SEEN.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_string(), v);
     v
 }
