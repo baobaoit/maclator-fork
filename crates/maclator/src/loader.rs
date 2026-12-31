@@ -87,6 +87,19 @@ fn file_ids(path: &str) -> (u64, u64) {
     (st.st_dev as u64, st.st_ino)
 }
 
+/// The second number of `malloc_entropy`, from a random one. An arm64 macOS libmalloc reserves 24 GiB at
+/// 16 GiB + (its low half % 736) * 32 MiB, and aborts if something is there ("pointer range initial reservation
+/// failed", xzone_segment.c). Our image and the shared cache are in that window, from 20 GiB on, so give it only
+/// numbers that lead to 36 GiB and above. For a libmalloc with other constants the number is as random as before.
+fn malloc_entropy(random: u64) -> u64 {
+    const POSITIONS: u64 = 736;
+    const FIRST: u64 = 640; // 16 GiB + 640 * 32 MiB = 36 GiB
+    const ROUNDS: u64 = (1 << 32) / POSITIONS;
+    let low = random & 0xffff_ffff;
+    let free = POSITIONS - FIRST;
+    (random & !0xffff_ffff) | ((low / free % ROUNDS) * POSITIONS + FIRST + low % free)
+}
+
 pub fn load(exe: &str, dyld_path: &str, argv: &[String], envp: &[String]) -> std::io::Result<(Loaded, Box<Cpu>)> {
     let main_m = MachO::open_arm64(exe, false)?;
     if main_m.filetype != crate::macho::MH_EXECUTE {
@@ -123,7 +136,7 @@ pub fn load(exe: &str, dyld_path: &str, argv: &[String], envp: &[String]) -> std
         format!("executable_file=0x{:x},0x{:x}", edev, eino),
         format!("dyld_file=0x{:x},0x{:x}", ddev, dino),
         format!("stack_guard=0x{:x}", rnd[1] & !0xff),
-        format!("malloc_entropy=0x{:x},0x{:x}", rnd[2], rnd[3]),
+        format!("malloc_entropy=0x{:x},0x{:x}", rnd[2], malloc_entropy(rnd[3])),
         "arm64e_abi=os".to_string(),
         format!("th_port=0x{:x}", unsafe { libc::mach_thread_self() }),
     ];
@@ -173,4 +186,31 @@ pub fn load(exe: &str, dyld_path: &str, argv: &[String], envp: &[String]) -> std
     cpu.pc = entry;
     cpu.x[31] = sp;
     Ok((Loaded { main, dyld, entry, sp, stack_lo, stack_hi }, cpu))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libmalloc_reserves_its_block_above_the_shared_cache() {
+        const GIB: u64 = 1 << 30;
+        let mut random = 1u64;
+        let mut positions = std::collections::HashSet::new();
+        for i in 0..100_000u64 {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let r = match i {
+                0 => 0,
+                1 => u64::MAX,
+                _ => random ^ (random >> 31),
+            };
+            let e = malloc_entropy(r);
+            assert_eq!(e >> 32, r >> 32);
+            // What libmalloc does with it.
+            let start = 16 * GIB + (e as u32 as u64 % 736) * (32 << 20);
+            assert!(start >= crate::cache::CACHE_BASE + 12 * GIB && start + 24 * GIB <= 63 * GIB, "{start:#x}");
+            positions.insert(start);
+        }
+        assert_eq!(positions.len(), 96);
+    }
 }

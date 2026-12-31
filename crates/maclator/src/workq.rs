@@ -218,10 +218,12 @@ fn spawn_worker_thread(w: Worker, job: Job, rx: Receiver<Job>) {
     let (start, tsd_off, mts_off, _) = crate::threads::wq_registration();
     let (stack_low, pthread) = (w.stack_low, w.pthread);
     let tx = w.tx.clone().unwrap();
+    let mask = crate::signals::mask_to_inherit();
     crate::threads::LIVE_THREADS.fetch_add(1, Ordering::SeqCst);
     std::thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
+            crate::signals::set_mask(mask);
             let port = unsafe { libc::mach_thread_self() } as u64;
             if tsd_off != 0 && mts_off != 0 {
                 unsafe { *((pthread + tsd_off + mts_off) as *mut u64) = port };
@@ -255,7 +257,12 @@ fn spawn_worker_thread(w: Worker, job: Job, rx: Receiver<Job>) {
                 }
                 // The workloop (if any) was released by the return path.
                 IDLE.lock().unwrap().push(Worker { stack_low, pthread, tx: Some(tx.clone()) });
-                match rx.recv() {
+                // An idle worker has no guest code to interrupt.
+                let next = {
+                    let _blocked = crate::signals::block_in_this_thread();
+                    rx.recv()
+                };
+                match next {
                     Ok(j) => job = j,
                     Err(_) => break,
                 }
@@ -387,6 +394,7 @@ fn anon_kq() -> i32 {
 
 /// Deliver each event fired on the workq kqueue to a worker thread.
 fn anon_monitor() {
+    let _blocked = crate::signals::block_in_this_thread();
     let kq = ANON_KQ.load(Ordering::SeqCst);
     loop {
         let Some(w) = take_worker() else {
@@ -515,6 +523,7 @@ fn wl_mon_kq() -> i32 {
 /// Watch every workloop's host kqueue; when one has pending events and no
 /// servicer, bind a worker to it.
 fn wl_monitor() {
+    let _blocked = crate::signals::block_in_this_thread();
     let mon = WL_MON_KQ.load(Ordering::SeqCst);
     let mut buf = [0u8; 72 * 8];
     loop {
@@ -792,7 +801,7 @@ pub fn kernreturn(_cpu: &mut Cpu, a: &[u64; 8]) -> Result<u64, u64> {
     match a[0] {
         WQOPS_QUEUE_NEWSPISUPP | WQOPS_SET_EVENT_MANAGER_PRIORITY | WQOPS_SETUP_DISPATCH | WQOPS_SHOULD_NARROW => Ok(0),
         WQOPS_QUEUE_REQTHREADS | WQOPS_QUEUE_REQTHREADS2 => {
-            let count = a[1].max(1);
+            let count = requested_thread_count(a)?;
             let pp = a[3];
             anon_kq();
             for _ in 0..count {
@@ -863,6 +872,37 @@ pub fn kernreturn(_cpu: &mut Cpu, a: &[u64; 8]) -> Result<u64, u64> {
                 eprintln!("[maclator] unhandled workq op {:#x}", op);
             }
             Ok(0)
+        }
+    }
+}
+
+fn requested_thread_count(a: &[u64; 8]) -> Result<u64, u64> {
+    // libpthread calls __workq_kernreturn(op, NULL, numthreads, priority):
+    // `item` is not the count. dispatch_apply waits for every requested worker,
+    // so starting one worker for a multi-thread request can deadlock the guest.
+    let count = a[2] as u32 as i32;
+    if count <= 0 {
+        return Err(libc::EINVAL as u64);
+    }
+    Ok(count as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libpthread_thread_request_uses_affinity_argument() {
+        // The Xcode linker requests 31 parallel workers with a NULL item.
+        for op in [WQOPS_QUEUE_REQTHREADS, WQOPS_QUEUE_REQTHREADS2] {
+            assert_eq!(requested_thread_count(&[op, 0, 31, 0x0400_08ff, 0, 0, 0, 0]), Ok(31));
+        }
+    }
+
+    #[test]
+    fn invalid_thread_requests_do_not_create_a_worker() {
+        for count in [0, u32::MAX as u64] {
+            assert_eq!(requested_thread_count(&[WQOPS_QUEUE_REQTHREADS, 0, count, 0, 0, 0, 0, 0]), Err(libc::EINVAL as u64));
         }
     }
 }

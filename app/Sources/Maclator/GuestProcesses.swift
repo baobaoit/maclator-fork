@@ -91,7 +91,7 @@ private func arguments(_ pid: pid_t) -> [String] {
 
 /// The guest program and its arguments, skipping maclator's own options (see main.rs).
 private func guestCommand(_ argv: [String]) -> (String, [String])? {
-    let withValue: Set<String> = ["--dyld", "--sysroot", "--gpu-only"]
+    let withValue: Set<String> = ["--dyld", "--sysroot", "--overlay-root", "--gpu-only", "--cache-dir"]
     var i = 1
     while i < argv.count, argv[i].hasPrefix("--") {
         i += withValue.contains(argv[i]) ? 2 : 1

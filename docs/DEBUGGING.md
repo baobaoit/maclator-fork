@@ -8,6 +8,7 @@ guest regs + disasm to `/tmp/maclator-fault-<pid>.log`), `MACLATOR_STATS=1`,
 `MACLATOR_FALLBACK_HIST=1` (histogram of instructions falling back to the interpreter, written
 to `/tmp/maclator-hist-<pid>.txt`, digit-normalised so exact forms show),
 `MACLATOR_JIT_THRESHOLD`, `MACLATOR_JIT_DISABLE=dpimm,branch,ldst,dpreg,simd,…`,
+`MACLATOR_JIT_{FMA,CSEL_CHAIN,PACKED_FLAGS,OPERANDS,LOOP_CACHE}=0` (turn off one optimisation; caches are kept apart),
 `MACLATOR_SPIN_DEBUG=1` (reports a dispatcher spinning on one pc), `MACLATOR_AOT_SYNC`,
 `MACLATOR_NO_AOT_BUILD`, `MACLATOR_CACHE`, `MACLATOR_SYSROOT`.
 Signals: `kill -USR1 <pid>` all guest threads (pc/regs/backtrace), `kill -USR2 <pid>` lock-free
@@ -17,7 +18,8 @@ file + `clang -c` + `objdump -d --x86-asm-syntax=intel`). `ipsw dyld a2s/disass`
 shared-cache addresses to symbols (unslid vaddr = `0x180000000 + (pc - 0x600000000)`).
 `sample <pid> 8 -file f` for host-side profiles.
 
-**Differential JIT self-test** (the important safety net):
+**Differential JIT self-test** (the important safety net; without a Mac, `tests/linux/check.sh selftests`,
+see [CI.md](CI.md)):
 ```bash
 MACLATOR_SELFTEST_MEM=1 MACLATOR_SELFTEST_SIMDMEM=1 \
   maclator --selftest-jit MASK:VALUE 8000      # hex mask/value of the encoding class
@@ -27,9 +29,16 @@ maclator --selftest-jit fuse2  200000   # [setter, b.cond, A, B, svc] with A/B o
                                         #   exercises dead-flag-store elimination (prints dead_flag_skips)
 maclator --selftest-jit blocks 300000   # random straight-line blocks over a small register set (reuse!) incl.
                                         #   loads/stores/pre/post-index writeback: exercises the register cache
+maclator --selftest-jit fma    100000   # scalar FMADD family: edge values, then random ones, in several FP modes
+maclator --selftest-jit branchcache  40000   # CBZ/TBZ with the register in and out of the cache
+maclator --selftest-jit operandcache 20000   # cached registers as direct operands
+maclator --selftest-jit cselchain    20000   # chains of CSEL/CSET, with or without a b.cond after them
+maclator --selftest-jit loopcache    20000   # whole loops with their registers held in host registers
+maclator --selftest-jit wake           300   # translated code comes back to the dispatcher when a signal asks
 ```
-`ldst` reports ~13 mismatches, all `ldr <v>, literal` (`$+0x…`): a harness artifact (the literal pool is outside the test
-page); the pre-change tree shows the same. Sensitivity check of `blocks`: removing one `rc_inval` gives ~60 mismatches
+`ldst` centres pc in a 4MB window so the `ldr <v>, literal` pool (±1MB) stays mapped: expect `mismatch=0`.
+(Before, the 4K test page left the literal pool outside it: garbage reads showed up as ~13 mismatches on some
+hosts and faulted outright on hosts with sparse mappings around the test page.) Sensitivity check of `blocks`: removing one `rc_inval` gives ~60 mismatches
 per 200k blocks. All three new classes also pass on the test Mac's real Haswell.
 Prints `ok= mismatch= skipped= native=`. **Always check `native=`**: an instruction that falls
 back to the interpreter trivially matches it (that hid four bugs for a while). Masks must leave

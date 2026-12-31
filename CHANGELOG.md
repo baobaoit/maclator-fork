@@ -5,7 +5,32 @@ Versions follow `MAJOR.MINOR.PATCH`, with `-beta.N` for pre-releases. The curren
 
 ## [Unreleased]
 
+Upstream's fixes up to `2d2f5b3`, without the parts that make translated code slower. What was taken, what was
+postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not tried by hand on an Intel Mac yet.
+
+### Added
+- `maclator Some.app` starts the app's main program. For Chromium-based apps it also turns on the GPU bridge for the
+  GPU process; `--no-gpu` prevents that, and `--dry-run` shows what would be started.
+- Programs' own signal handlers run, for example for Ctrl-C. A loop that makes no calls finishes first.
+- `--overlay-root` for local Xcode components (experimental), and macOS 13 as a host.
+- `scripts/docker-build.sh` builds Maclator.app without installing Rust, using Docker.
+- JIT self-tests `fma`, `branchcache`, `operandcache`, `cselchain`, `loopcache` and `wake`.
+
+### Fixed
+- Metal reflection and `NSError` outputs are returned to the program.
+- Programs no longer crash at random while they start with "pointer range initial reservation failed": the arm64
+  memory allocator wanted a place that the system libraries already had.
+- A loop that uses no registers no longer crashes the translator. After a larger app quit, this kept the translated
+  code of the system libraries from being saved, with a crash report each time.
+- A bad path pointer in a system call returns an error instead of crashing.
+- Child programs with a 64-bit fat header, or headers in the other byte order, are recognised when choosing whether
+  they run natively or through Maclator.
+
 ### Changed
+- Translated code is faster: about 4% for SQLite and Lua, 1% for zlib, and five times for code that is mostly scalar
+  fused multiply-adds.
+- `TRANSLATOR_VERSION` is now 17: existing translation caches are rebuilt once.
+- `FEAT_LSE2` is no longer reported to programs, as translated 16-byte accesses are not atomic.
 - Hello.app greets with the words the ARM1 is said to have printed, "Hello World, I am ARM.", or "Hello World,
   I am Intel." when its x86-64 code runs. Its icon says CPU instead of ARM, as the app runs as either.
 

@@ -3,6 +3,7 @@
 # Usage: app/build.sh [--bundle] [--install]
 #   --bundle   put maclator and the GPU bridge inside the app (Contents/Resources/bin), for a self-contained release
 #   --install  copy the app to /Applications
+# MACLATOR_BIN=path: with --bundle, use this maclator instead of building one (scripts/docker-build.sh does).
 # Needs the Swift toolchain from the Xcode Command Line Tools. The Paper fonts (Instrument Serif, Inter,
 # JetBrains Mono; SIL Open Font License) are downloaded from github.com/google/fonts on the first build.
 set -euo pipefail
@@ -75,14 +76,18 @@ cat > "$OUT/Contents/Info.plist" <<EOF
 EOF
 if [ $BUNDLE = 1 ]; then
   # maclator finds the GPU bridge in a gpu/ directory next to itself (gpu.rs).
-  (cd .. && ~/.cargo/bin/cargo build --release -p maclator && gpu/build.sh >/dev/null)
+  if [ -z "${MACLATOR_BIN:-}" ]; then
+    (cd .. && ~/.cargo/bin/cargo build --release -p maclator)
+    MACLATOR_BIN=../target/release/maclator
+  fi
+  ../gpu/build.sh >/dev/null
   # In Contents/Resources/bin, sealed as resources by the app's signature:
   # - not Contents/MacOS: on a case-insensitive volume maclator would overwrite Maclator;
   # - not Contents/Helpers: codesign treats that as nested code and refuses an unsigned binary there, while
   #   maclator must stay unsigned (an x86-64 binary may be; once signed, ad hoc or not, it is killed with
   #   SIGKILL at exec). The GPU dylibs are already signed by gpu/build.sh.
   mkdir -p "$OUT/Contents/Resources/bin/gpu"
-  cp ../target/release/maclator "$OUT/Contents/Resources/bin/maclator"
+  cp "$MACLATOR_BIN" "$OUT/Contents/Resources/bin/maclator"
   cp ../gpu/out/libmclbridge.dylib ../gpu/out/libmclmetal.dylib "$OUT/Contents/Resources/bin/gpu/"
   # Hello.app, the built-in arm64 test (examples/hello-arm), shown in the Library and in Setup.
   if [ -x ../examples/hello-arm/build.sh ]; then

@@ -19,7 +19,7 @@ pub static LIVE_THREADS: AtomicUsize = AtomicUsize::new(1);
 
 const PTHREAD_START_CUSTOM: u64 = 0x0100_0000;
 const PTHREAD_START_TSD_BASE_SET: u64 = 0x1000_0000;
-const PTHREAD_START_SUSPENDED: u64 = 0x0200_0000;
+const PTHREAD_START_SUSPENDED: u64 = 0x2000_0000;
 
 // DISPATCHFUNC | FINEPRIO | BSDTHREADCTL | SETSELF | QOS_MAINTENANCE | QOS_DEFAULT | KEVENT.
 // Workloops are not offered: libdispatch then drives everything through the

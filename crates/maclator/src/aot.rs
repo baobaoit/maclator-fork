@@ -30,7 +30,7 @@ use std::sync::Mutex;
 
 const MAGIC: &[u8; 8] = b"MCLAOT05";
 /// Bump when the translator's output changes.
-const TRANSLATOR_VERSION: u32 = 16;
+const TRANSLATOR_VERSION: u32 = 17;
 
 #[derive(Clone)]
 struct Image {
@@ -94,7 +94,13 @@ fn fnv(parts: &[&[u8]]) -> String {
 }
 
 fn flags_word() -> u32 {
+    // Bits 4-7 belong to upstream options this fork doesn't have.
     crate::jit::commpage_checks() as u32
+        | ((crate::jit::emit::native_fma() as u32) << 1)
+        | ((crate::jit::emit::direct_operands() as u32) << 2)
+        | ((crate::jit::emit::loop_cache() as u32) << 3)
+        | ((crate::jit::emit::csel_chain() as u32) << 8)
+        | ((crate::jit::emit::packed_flags() as u32) << 11)
 }
 
 /// Register the main executable (mapped at a fixed address).
@@ -271,12 +277,15 @@ fn start_timer() {
     }
     // 30 s unless MACLATOR_AOT_SAVE_SECS says otherwise (for tests).
     let every = std::time::Duration::from_secs(std::env::var("MACLATOR_AOT_SAVE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(30).max(1));
-    let _ = std::thread::Builder::new().name("maclator-aot-save".into()).spawn(move || loop {
-        std::thread::sleep(every);
-        if unsafe { libc::getpid() } as u32 != pid {
-            return;
+    let _ = std::thread::Builder::new().name("maclator-aot-save".into()).spawn(move || {
+        let _blocked = crate::signals::block_in_this_thread();
+        loop {
+            std::thread::sleep(every);
+            if unsafe { libc::getpid() } as u32 != pid {
+                return;
+            }
+            save_profile(SaveMode::Snapshot);
         }
-        save_profile(SaveMode::Snapshot);
     });
 }
 

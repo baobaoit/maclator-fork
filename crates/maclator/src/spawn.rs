@@ -22,12 +22,9 @@ pub fn configure(flags: Vec<String>) {
     *FORWARD.lock().unwrap() = flags;
 }
 
-const CPU_TYPE_X86_64: u32 = 0x0100_0007;
-const CPU_TYPE_ARM64: u32 = 0x0100_000c;
-
 /// Whether `path` should run under Maclator rather than natively on the host.
 fn run_as_guest(path: &str) -> bool {
-    match arm64_slices(path) {
+    match crate::slices::arm64_and_x86_64(path) {
         Some((true, false)) => true,
         // Universal: only with --arm64-children, and never setuid/setgid programs (they would
         // lose their privileges when started through maclator).
@@ -56,38 +53,6 @@ pub fn shebang(path: &str) -> Option<(String, Option<String>)> {
         None => (line, None),
     };
     (!interp.is_empty()).then(|| (interp.to_string(), arg.map(str::to_string)))
-}
-
-/// Arm64 / x86-64 slices of a Mach-O (None if `path` is not a Mach-O).
-pub fn arm64_slices(path: &str) -> Option<(bool, bool)> {
-    let mut buf = [0u8; 512];
-    let mut f = std::fs::File::open(path).ok()?;
-    let n = f.read(&mut buf).ok()?;
-    if n < 8 {
-        return None;
-    }
-    let be = |o: usize| u32::from_be_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
-    let le = |o: usize| u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
-    if be(0) == 0xcafe_babe {
-        let narch = (be(4) as usize).min(8);
-        let (mut arm, mut x86) = (false, false);
-        for i in 0..narch {
-            let o = 8 + i * 20;
-            if o + 4 > n {
-                break;
-            }
-            match be(o) {
-                CPU_TYPE_ARM64 => arm = true,
-                CPU_TYPE_X86_64 => x86 = true,
-                _ => {}
-            }
-        }
-        return Some((arm, x86));
-    }
-    if le(0) == 0xfeed_facf {
-        return Some((le(4) == CPU_TYPE_ARM64, le(4) == CPU_TYPE_X86_64));
-    }
-    None
 }
 
 unsafe fn cstr(p: u64) -> String {
@@ -145,11 +110,16 @@ fn scrub_shim(n: u64, args: &mut [u64; 8]) -> Option<(Vec<CString>, Vec<u64>)> {
 
 pub fn exec_like(n: u64, args: &[u64; 8]) -> SysResult {
     let (pidx, aidx) = if n == SYS_EXECVE { (0, 1) } else { (1, 3) };
-    let path = unsafe { cstr(args[pidx]) };
+    let original_path = unsafe { cstr(args[pidx]) };
+    let path = crate::paths::redirect(&original_path).unwrap_or(original_path);
     if path.is_empty() {
         return hostsys::unix(n, args);
     }
     let mut args = *args;
+    let physical_path = CString::new(path.as_str()).ok();
+    if let Some(ref c) = physical_path {
+        args[pidx] = c.as_ptr() as u64;
+    }
     let _env = scrub_shim(n, &mut args);
     let args = &args;
     // A script runs as its interpreter would: `interp [arg] script argv[1..]`.

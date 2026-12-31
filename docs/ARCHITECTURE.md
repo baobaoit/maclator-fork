@@ -70,7 +70,7 @@ verify…" dialogs for every file).
 those files `MAP_PRIVATE` and skips the slide: about 0.7-0.9 s and ~340 MB less RSS per process
 (`MACLATOR_NO_SLID=1` disables it). Files for old cache versions are not removed automatically.
 
-**Versions.** Bump `TRANSLATOR_VERSION` (currently **16**) whenever codegen changes. A version bump invalidates the
+**Versions.** Bump `TRANSLATOR_VERSION` (currently **17**) whenever codegen changes. A version bump invalidates the
 *whole* cache (files are shared between binaries: two builds with different versions on the same machine keep
 overwriting each other's cache, so A/B-test translators with `--no-aot` or a separate `--cache-dir`); stale files are
 detected through `<key>.built` and rebuilt at the next exit. `MACLATOR_NO_AOT_BUILD` stops builders,
