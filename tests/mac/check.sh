@@ -47,6 +47,11 @@ need_guests() { # the arm64 test programs
     codesign -f -s - "$GUESTS"/* && touch "$WORK/guests-built"
 }
 
+need_bridge() { # the Metal bridge
+  [ -z "$(find gpu tests/guest/metaltri.m -newer "$WORK/gpu-built" 2>&1 | head -n 1)" ] && return
+  OUT=$WORK/gpu gpu/build.sh && touch "$WORK/gpu-built"
+}
+
 x86_features() {
   arch -x86_64 sysctl machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features \
     hw.optional.avx1_0 hw.optional.avx2_0 hw.optional.fma
@@ -155,8 +160,8 @@ children() {
   return $failed
 }
 
-# What `maclator Some.app` would start.
-plan() { need_maclator && python3 tests/check_launch_plan.py "$MACLATOR"; }
+# What `maclator Some.app` would start. For Chromium apps that depends on whether the bridge is there.
+plan() { need_maclator && need_bridge && MACLATOR_GPU_DIR=$WORK/gpu python3 tests/check_launch_plan.py "$MACLATOR"; }
 
 # Later runs use the code that earlier ones left in the cache.
 cache() {
@@ -177,7 +182,7 @@ bench() { need_guests && "$MACLATOR" --no-aot "$GUESTS/bench"; }
 
 gpu() { # the Metal bridge and the launcher app compile
   local failed=0
-  OUT=$WORK/gpu gpu/build.sh || failed=1
+  need_bridge || failed=1
   (cd app && swift build --arch x86_64) || failed=1
   return $failed
 }

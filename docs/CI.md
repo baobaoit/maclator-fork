@@ -7,7 +7,7 @@ program on an Apple Silicon Mac through Rosetta 2.
 |---|---|---|---|
 | x86-64 Linux: a PC, a cloud session, GitHub Actions | `tests/linux/check.sh` | 1–2 min | the macOS code type-checks; unit tests; JIT self-tests, also with each optimisation off; arm64 programs print what they print natively, also while signals arrive |
 | Apple Silicon Mac: GitHub Actions, CircleCI or your own | `tests/mac/check.sh` | minutes, plus the queue | the macOS build; the interpreter against a real arm64 CPU; arm64 macOS programs with signals, threads and child processes; the translation cache; the GPU bridge and the launcher compile |
-| Intel Mac: GitHub Actions or your own | `tests/mac/check.sh` | minutes | the macOS build; unit tests; JIT self-tests on a real Intel CPU; what would be started for an app; the GPU bridge and the launcher compile |
+| Intel Mac: GitHub Actions or your own | `tests/mac/check.sh` | about 6 min | the macOS build; unit tests; JIT self-tests on a real Intel CPU; what would be started for an app; the GPU bridge and the launcher compile |
 | Intel Mac | by hand | – | speed, Metal, real apps |
 
 All but the last run in GitHub Actions on every push to `main` and `claude/**` branches and on pull requests.
