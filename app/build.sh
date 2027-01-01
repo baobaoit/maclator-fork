@@ -88,7 +88,7 @@ if [ $BUNDLE = 1 ]; then
   #   SIGKILL at exec). The GPU dylibs are already signed by gpu/build.sh.
   mkdir -p "$OUT/Contents/Resources/bin/gpu"
   cp "$MACLATOR_BIN" "$OUT/Contents/Resources/bin/maclator"
-  cp ../gpu/out/libmclbridge.dylib ../gpu/out/libmclmetal.dylib "$OUT/Contents/Resources/bin/gpu/"
+  cp ../gpu/out/libmclbridge.dylib ../gpu/out/libmclmetal.dylib ../gpu/out/libmclscale.dylib "$OUT/Contents/Resources/bin/gpu/"
   # Hello.app, the built-in arm64 test (examples/hello-arm), shown in the Library and in Setup.
   if [ -x ../examples/hello-arm/build.sh ]; then
     ../examples/hello-arm/build.sh >/dev/null
