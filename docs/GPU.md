@@ -96,6 +96,9 @@ Hard-won constraints (do not regress):
     Space); rAF then runs at 1 fps and *looks* like a GPU/emulator regression. Benchmarks use
     `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`
     and DevTools focus emulation.
+11. **Never return a host code address to the guest.** `methodForSelector:` was forwarded to the host object, and
+    QuartzCore jumped to the x86-64 address it got. `MCLProxy` answers it with the guest's `objc_msgSend`. The sign of
+    such a mistake is `unimplemented instruction` at a pc like `0x7ff8…`. Test by hand: `tests/mac/metal_method.m`.
 
 Known gaps / next steps: `CAMetalLayer` (apps that present directly, not via Chromium) is not bridged;
 `MTLFunctionConstantValues`, argument buffers, `MTLSharedEvent` listeners and NSURL-based APIs are only partly covered;
