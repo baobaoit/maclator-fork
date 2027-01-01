@@ -17,6 +17,7 @@ mod suspend {
 }
 
 mod engine {
+    pub fn report_faults(_sig: i32) {}
     use std::cell::Cell;
     thread_local!(static REQUESTS: Cell<u32> = const { Cell::new(0) });
     pub fn request_dispatch() {
