@@ -80,20 +80,20 @@ unsafe fn read_argv(p: u64) -> Vec<String> {
 }
 
 /// Host processes (native children and the maclator re-launcher) must not inherit the arm64
-/// GPU shim in DYLD_INSERT_LIBRARIES; maclator injects it into guests itself (`--gpu`).
+/// shims in DYLD_INSERT_LIBRARIES; maclator injects them into guests itself (gpu.rs, scale.rs).
 /// Returns the scrubbed environment (keep alive until the call), and points `args` at it.
 fn scrub_shim(n: u64, args: &mut [u64; 8]) -> Option<(Vec<CString>, Vec<u64>)> {
     let eidx = if n == SYS_EXECVE { 2 } else { 4 };
-    let shim = crate::gpu::shim_path()?;
+    let shims: Vec<String> = crate::gpu::shim_path().into_iter().chain(crate::scale::shim_path()).collect();
     let env = unsafe { read_argv(args[eidx]) };
-    if !env.iter().any(|e| e.starts_with("DYLD_INSERT_LIBRARIES=") && e.contains(&shim)) {
+    if !env.iter().any(|e| e.starts_with("DYLD_INSERT_LIBRARIES=") && shims.iter().any(|s| e.contains(s))) {
         return None;
     }
     let cleaned: Vec<CString> = env
         .into_iter()
         .filter_map(|e| {
             if let Some(v) = e.strip_prefix("DYLD_INSERT_LIBRARIES=") {
-                let rest: Vec<&str> = v.split(':').filter(|p| *p != shim && !p.is_empty()).collect();
+                let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !shims.iter().any(|s| s == p)).collect();
                 if rest.is_empty() {
                     return None;
                 }

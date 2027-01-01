@@ -2,6 +2,7 @@
 # Builds the Maclator Metal bridge:
 #   libmclbridge.dylib   x86-64 host side (loaded by maclator on first GPU call)
 #   libmclmetal.dylib    arm64 + arm64e guest shim (injected with DYLD_INSERT_LIBRARIES; arm64e guests refuse an arm64-only dylib)
+#   libmclscale.dylib    arm64 + arm64e guest shim for displays with a fractional scale (docs/DISPLAY-SCALE.md)
 #   libmclloop.dylib     arm64 shim + bridge in one dylib for native testing on an Apple Silicon Mac
 #   metaltri (arm64)     guest smoke test
 set -e
@@ -12,7 +13,9 @@ clang -arch x86_64 -dynamiclib -fobjc-arc -O2 -framework Foundation -framework M
   -install_name @rpath/libmclbridge.dylib mclbridge.m -o $OUT/libmclbridge.dylib
 clang -arch arm64 -arch arm64e -dynamiclib -fno-objc-arc -O2 -framework Foundation -framework Metal -framework IOSurface \
   -install_name @rpath/libmclmetal.dylib mclmetal.m -o $OUT/libmclmetal.dylib
-codesign -f -s - $OUT/libmclbridge.dylib $OUT/libmclmetal.dylib
+clang -arch arm64 -arch arm64e -dynamiclib -fno-objc-arc -O2 -framework Foundation \
+  -install_name @rpath/libmclscale.dylib mclscale.m -o $OUT/libmclscale.dylib
+codesign -f -s - $OUT/libmclbridge.dylib $OUT/libmclmetal.dylib $OUT/libmclscale.dylib
 if [ "$(uname -m)" = arm64 ]; then
   clang -arch arm64 -c -fobjc-arc -O2 -DMCL_LOOPBACK mclbridge.m -o $OUT/bridge_loop.o
   clang -arch arm64 -c -fno-objc-arc -O2 -DMCL_LOOPBACK mclmetal.m -o $OUT/shim_loop.o

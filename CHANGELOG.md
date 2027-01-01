@@ -25,6 +25,8 @@ postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not 
 - Programs no longer crash when they make code executable but not readable, as the JavaScript engine of WebKit
   browsers such as Orion does.
 - A program that crashes with a bad memory access leaves a line in its log, and the launcher shows it.
+- Apps with a toolbar, such as Orion, no longer hang before their first window on a display with a fractional scale,
+  for example 1920x1080 shown as 1600x900 ([docs/DISPLAY-SCALE.md](docs/DISPLAY-SCALE.md)).
 - A bad path pointer in a system call returns an error instead of crashing.
 - Child programs with a 64-bit fat header, or headers in the other byte order, are recognised when choosing whether
   they run natively or through Maclator.

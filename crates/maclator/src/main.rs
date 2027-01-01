@@ -15,6 +15,7 @@ mod loader;
 mod logtee;
 mod macho;
 mod paths;
+mod scale;
 mod signals;
 mod slices;
 mod spawn;
@@ -200,6 +201,7 @@ fn main() {
                 jit::selftest::run_selftest(&class, n);
                 std::process::exit(0);
             }
+            scale::QUERY => std::process::exit(scale::query()),
             "-h" | "--help" => usage(),
             "-V" | "--version" => {
                 println!("maclator {}", VERSION.trim());
@@ -370,6 +372,7 @@ fn main() {
     if gpu_active && !gpu::inject(&mut envp) {
         eprintln!("maclator: GPU bridge: libmclmetal.dylib not found (looked next to maclator, in ./gpu, ~/.maclator/gpu, $MACLATOR_GPU_DIR)");
     }
+    scale::inject(&mut envp, &exe);
     if std::env::var_os("MACLATOR_TRACE_FILE").is_some() {
         unsafe {
             let path = format!("/tmp/maclator-trace-{}.log\0", libc::getpid());
