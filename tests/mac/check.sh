@@ -39,7 +39,7 @@ need_guests() { # the arm64 test programs
   [ -z "$(find tests/guest bench/bench.c -newer "$WORK/guests-built" 2>&1 | head -n 1)" ] && return
   mkdir -p "$GUESTS"
   local name
-  for name in hello timer forktest thread_create bad_name_pointers spawn_options; do
+  for name in hello timer forktest thread_create bad_name_pointers exec_only spawn_options; do
     clang -arch arm64 -O2 -w "tests/guest/$name.c" -o "$GUESTS/$name" || return
   done
   clang -arch arm64 -O2 -pthread tests/guest/signals_async.c tests/guest/signals_registers.S -o "$GUESTS/signals" &&
@@ -132,7 +132,7 @@ hello() {
 guests() {
   need_guests || return
   local failed=0 name native guest
-  for name in timer forktest thread_create bad_name_pointers; do
+  for name in timer forktest thread_create bad_name_pointers exec_only; do
     native=0; limit 60 "$GUESTS/$name" > "$WORK/native.txt" 2>&1 || native=$?
     guest=0; limit 120 "$MACLATOR" --no-aot "$GUESTS/$name" > "$WORK/guest.txt" 2>&1 || guest=$?
     echo "$name: exit native=$native maclator=$guest"

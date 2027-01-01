@@ -43,6 +43,13 @@ const PROT_EXEC: u64 = 4;
 const PROT_READ: u64 = 1;
 const MAP_JIT: u64 = 0x800;
 
+/// The host protection for guest memory (`PROT_*`, or `VM_PROT_*`, which has the same bits). The host
+/// never runs guest code, it reads it: executable becomes readable, also where the guest asked for
+/// execute-only (JavaScriptCore does, for part of its JIT).
+fn host_prot(prot: u64) -> u64 {
+    if prot & PROT_EXEC != 0 { prot & !PROT_EXEC | PROT_READ } else { prot }
+}
+
 #[inline]
 fn set_ok(cpu: &mut Cpu, r0: u64, r1: u64) {
     cpu.x[0] = r0;
@@ -399,7 +406,7 @@ fn bsd_inner(cpu: &mut Cpu, n: u64, mut args: [u64; 8]) {
         }
         SYS_MMAP => {
             let was_exec = args[2] & PROT_EXEC != 0;
-            args[2] &= !PROT_EXEC;
+            args[2] = host_prot(args[2]);
             args[3] &= !MAP_JIT;
             let r = mmap_16k(&args);
             // dyld maps a library's __TEXT (executable, file offset 0 of its slice) at its final
@@ -414,7 +421,7 @@ fn bsd_inner(cpu: &mut Cpu, n: u64, mut args: [u64; 8]) {
         }
         SYS_MPROTECT => {
             let exec = args[2] & PROT_EXEC != 0;
-            args[2] &= !PROT_EXEC;
+            args[2] = host_prot(args[2]);
             let r = hostsys::unix(n, &args);
             if !r.carry && exec {
                 crate::engine::invalidate_range(args[0], args[1]);
@@ -754,7 +761,16 @@ fn mach_trap(cpu: &mut Cpu, n: u64) {
         }
         _ => {}
     }
-    let args = [cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3], cpu.x[4], cpu.x[5], cpu.x[6], cpu.x[7]];
+    let mut args = [cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3], cpu.x[4], cpu.x[5], cpu.x[6], cpu.x[7]];
+    // mach_vm_protect(task, address, size, set_maximum, protection) and
+    // mach_vm_map(task, address, size, mask, flags, protection), as for mprotect and mmap.
+    let own_task = args[0] as u32 == unsafe { libc::mach_task_self() };
+    let made_exec = n == 14 && own_task && args[4] & PROT_EXEC != 0;
+    match n {
+        14 if own_task => args[4] = host_prot(args[4]),
+        15 if own_task => args[5] = host_prot(args[5]),
+        _ => {}
+    }
     if n == 10 && args[3] & 1 != 0 && args[1] != 0 && args[2] != 0 {
         // mach_vm_allocate(VM_FLAGS_ANYWHERE): place it from a deterministic arena so that
         // dyld-loaded libraries land at the same addresses every run (persistent AOT cache).
@@ -826,6 +842,9 @@ fn mach_trap(cpu: &mut Cpu, n: u64) {
         }
     }
     let r = hostsys::mach(n, &args);
+    if made_exec && r.rax == 0 {
+        crate::engine::invalidate_range(args[1], args[2]);
+    }
     if n == 47 && args[0] != 0 {
         let reply_id = unsafe { *((args[0] + 20) as *const u32) };
         let retcode = unsafe { *((args[0] + 32) as *const u32) };
