@@ -7,7 +7,7 @@
 # MAX_MINUTES=30 stops after that time. Works with the bash 3.2 that macOS has.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit
-ALL="machine build units interpreter selftests hello guests signals children plan cache bench gpu"
+ALL="machine build units interpreter selftests hello guests faults signals children plan cache bench gpu"
 INTEL="machine build units selftests plan gpu"
 export PATH="$PATH:$HOME/.cargo/bin"
 export CARGO_TERM_COLOR=never
@@ -39,7 +39,7 @@ need_guests() { # the arm64 test programs
   [ -z "$(find tests/guest bench/bench.c -newer "$WORK/guests-built" 2>&1 | head -n 1)" ] && return
   mkdir -p "$GUESTS"
   local name
-  for name in hello timer forktest thread_create bad_name_pointers spawn_options; do
+  for name in hello timer forktest thread_create bad_name_pointers fault spawn_options; do
     clang -arch arm64 -O2 -w "tests/guest/$name.c" -o "$GUESTS/$name" || return
   done
   clang -arch arm64 -O2 -pthread tests/guest/signals_async.c tests/guest/signals_registers.S -o "$GUESTS/signals" &&
@@ -140,6 +140,19 @@ guests() {
       failed=1
       echo "--- native"; tail -n 20 "$WORK/native.txt"; echo "--- maclator"; tail -n 40 "$WORK/guest.txt"
     fi
+  done
+  return $failed
+}
+
+# A crash ends the program with the same signal as without Maclator, and says so first.
+faults() {
+  need_guests || return
+  local failed=0 name native guest
+  for name in read default thread raise ignored; do
+    native=0; limit 60 "$GUESTS/fault" $name > /dev/null 2>&1 || native=$?
+    guest=0; limit 60 "$MACLATOR" --no-aot "$GUESTS/fault" $name > "$WORK/guest.txt" 2>&1 || guest=$?
+    echo "$name: exit native=$native maclator=$guest: $(grep '^maclator: crashed, SIG' "$WORK/guest.txt")"
+    [ $native = $guest ] && [ "$(grep -c '^maclator: crashed, SIG' "$WORK/guest.txt")" = 1 ] || failed=1
   done
   return $failed
 }

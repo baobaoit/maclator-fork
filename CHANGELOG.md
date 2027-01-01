@@ -22,6 +22,7 @@ postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not 
   memory allocator wanted a place that the system libraries already had.
 - A loop that uses no registers no longer crashes the translator. After a larger app quit, this kept the translated
   code of the system libraries from being saved, with a crash report each time.
+- A program that crashes with a bad memory access leaves a line in its log, and the launcher shows it.
 - A bad path pointer in a system call returns an error instead of crashing.
 - Child programs with a 64-bit fat header, or headers in the other byte order, are recognised when choosing whether
   they run natively or through Maclator.
