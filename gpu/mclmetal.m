@@ -171,6 +171,9 @@ static BOOL isNewFamily(const char *s) {
     return [NSMethodSignature signatureWithObjCTypes:[cached UTF8String]];
 }
 - (BOOL)respondsToSelector:(SEL)sel { return [self methodSignatureForSelector:sel] != nil; }
+// Forwarded, this would give the address of x86-64 code. Called as a method, objc_msgSend finds the right one,
+// also after sigEncodingFor has replaced it.
+- (IMP)methodForSelector:(SEL)sel { (void)sel; return (IMP)objc_msgSend; }
 - (BOOL)isKindOfClass:(Class)c { return [_chain containsObject:NSStringFromClass(c)]; }
 - (BOOL)isMemberOfClass:(Class)c { return [_chain[0] isEqualToString:NSStringFromClass(c)]; }
 - (BOOL)conformsToProtocol:(Protocol *)p { return [_protos containsObject:@(protocol_getName(p))]; }
