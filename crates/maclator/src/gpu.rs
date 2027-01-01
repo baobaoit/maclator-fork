@@ -39,7 +39,7 @@ fn search_dirs() -> Vec<std::path::PathBuf> {
     v
 }
 
-fn find(name: &str) -> Option<std::path::PathBuf> {
+pub fn find(name: &str) -> Option<std::path::PathBuf> {
     search_dirs().into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
@@ -51,20 +51,25 @@ pub fn shim_path() -> Option<String> {
 /// Add the shim to the guest's DYLD_INSERT_LIBRARIES.
 pub fn inject(envp: &mut Vec<String>) -> bool {
     let Some(shim) = shim_path() else { return false };
-    if let Some(e) = envp.iter_mut().find(|e| e.starts_with("DYLD_INSERT_LIBRARIES=")) {
-        if !e.contains(&shim) {
-            e.push(':');
-            e.push_str(&shim);
-        }
-    } else {
-        envp.push(format!("DYLD_INSERT_LIBRARIES={shim}"));
-    }
+    insert_library(envp, &shim);
     if let Some(dir) = find(BRIDGE_NAME) {
         if !envp.iter().any(|e| e.starts_with("MACLATOR_GPU_BRIDGE=")) {
             envp.push(format!("MACLATOR_GPU_BRIDGE={}", dir.to_string_lossy()));
         }
     }
     true
+}
+
+/// Add a library to DYLD_INSERT_LIBRARIES.
+pub fn insert_library(envp: &mut Vec<String>, shim: &str) {
+    if let Some(e) = envp.iter_mut().find(|e| e.starts_with("DYLD_INSERT_LIBRARIES=")) {
+        if !e.contains(shim) {
+            e.push(':');
+            e.push_str(shim);
+        }
+    } else {
+        envp.push(format!("DYLD_INSERT_LIBRARIES={shim}"));
+    }
 }
 
 static BRIDGE: OnceLock<Option<(CallFn, Option<extern "C" fn()>)>> = OnceLock::new();

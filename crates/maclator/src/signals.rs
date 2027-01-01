@@ -144,6 +144,8 @@ fn install_host(sig: i32, action: GuestAction) -> Result<(), i32> {
     if sig == crate::suspend::SIG_SUSPEND { return Ok(()); }
     // Preserve existing hardware-fault diagnostics and default behavior.
     if hardware_signal(sig) && (action.handler > SIG_IGN || std::env::var_os("MACLATOR_DUMP_ON_FAULT").is_some()) { return Ok(()); }
+    // The default action, plus a line in the log.
+    if matches!(sig, libc::SIGSEGV | libc::SIGBUS) && action.handler == 0 { crate::engine::report_faults(sig); return Ok(()); }
     unsafe {
         let mut host: libc::sigaction = std::mem::zeroed();
         if action.handler <= SIG_IGN {

@@ -22,6 +22,13 @@ postponed and the measurements are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Not 
   memory allocator wanted a place that the system libraries already had.
 - A loop that uses no registers no longer crashes the translator. After a larger app quit, this kept the translated
   code of the system libraries from being saved, with a crash report each time.
+- Programs no longer crash when they make code executable but not readable, as the JavaScript engine of WebKit
+  browsers such as Orion does.
+- A program that crashes with a bad memory access leaves a line in its log, and the launcher shows it.
+- Apps with a toolbar, such as Orion, no longer hang before their first window on a display with a fractional scale,
+  for example 1920x1080 shown as 1600x900 ([docs/DISPLAY-SCALE.md](docs/DISPLAY-SCALE.md)).
+- With the GPU bridge, programs no longer crash when an image is drawn through Metal by the system (`unimplemented
+  instruction` at an address starting with `0x7ff8`), as Orion did.
 - A bad path pointer in a system call returns an error instead of crashing.
 - Child programs with a 64-bit fat header, or headers in the other byte order, are recognised when choosing whether
   they run natively or through Maclator.

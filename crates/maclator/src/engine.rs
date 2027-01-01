@@ -153,7 +153,51 @@ pub fn install_debug_handler() {
             libc::sigaction(libc::SIGSEGV, &action, std::ptr::null_mut());
             libc::sigaction(libc::SIGBUS, &action, std::ptr::null_mut());
         }
+    } else {
+        report_faults(libc::SIGSEGV);
+        report_faults(libc::SIGBUS);
     }
+}
+
+/// What the default action of SIGSEGV and SIGBUS is for a guest: `report_fault`.
+pub fn report_faults(sig: i32) {
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = report_fault as *const () as usize;
+        action.sa_flags = libc::SA_SIGINFO;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(sig, &action, std::ptr::null_mut());
+    }
+}
+
+/// Say on stderr and in the log that the process crashes, then let it crash as it would have: same
+/// signal, same crash report from macOS. Runs in a signal handler, so it doesn't allocate or lock.
+extern "C" fn report_fault(sig: i32, info: *mut libc::siginfo_t, _context: *mut libc::c_void) {
+    use std::io::Write;
+    let saved_errno = unsafe { *libc::__error() };
+    unsafe { libc::signal(sig, libc::SIG_DFL) };
+    let name = if sig == libc::SIGBUS { "SIGBUS" } else { "SIGSEGV" };
+    let (code, address) = if info.is_null() { (0, 0) } else { unsafe { ((*info).si_code, (*info).si_addr as u64) } };
+    const SI_USER: i32 = 0x10001;
+    let cpu = CURRENT_CPU.with(|c| c.get()) as *const Cpu;
+    // Translated code only stores the pc when it leaves a block, hence "near".
+    let pc = if cpu.is_null() { 0 } else { unsafe { std::ptr::read_volatile(std::ptr::addr_of!((*cpu).pc)) } };
+    let mut line = [0u8; 160];
+    let mut rest = &mut line[..];
+    let _ = match code {
+        // Sent with kill(), or a fault at an address that x86-64 can't express.
+        SI_USER | 0 => write!(rest, "maclator: crashed, {name} without an address"),
+        _ => write!(rest, "maclator: crashed, {name} at address {address:#x}"),
+    };
+    let _ = if pc != 0 { writeln!(rest, ", near pc {pc:#x}") } else { writeln!(rest, ", not in a guest thread") };
+    let length = 160 - rest.len();
+    unsafe { libc::write(2, line.as_ptr() as *const libc::c_void, length) };
+    crate::logtee::note_in_signal(&line[..length]);
+    // A fault happens again on return, now with the default action; a signal that was sent doesn't.
+    if matches!(code, SI_USER | 0) {
+        unsafe { libc::raise(sig) };
+    }
+    unsafe { *libc::__error() = saved_errno };
 }
 
 // libc does not expose Darwin's ucontext_t. This prefix follows the public

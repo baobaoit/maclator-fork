@@ -79,6 +79,14 @@ pub fn note(line: &str) {
     append(format!("{line}\n").as_bytes());
 }
 
+/// `note` for a signal handler: only write(2). `line` ends with a newline.
+pub fn note_in_signal(line: &[u8]) {
+    let fd = FD.load(Relaxed);
+    if fd >= 0 {
+        unsafe { libc::write(fd, line.as_ptr() as *const libc::c_void, line.len()) };
+    }
+}
+
 /// After the guest's write/write_nocancel(fd, buf, n) returned `written` bytes.
 pub fn write(fd: u64, buf: u64, written: u64) {
     if (fd == 1 || fd == 2) && buf != 0 && FD.load(Relaxed) >= 0 {
